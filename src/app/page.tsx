@@ -3,12 +3,13 @@
 import { useState, useCallback, useRef } from 'react';
 import { useAppStore } from '@/lib/store';
 import { projectsApi, importExportApi } from '@/lib/api';
-import type { Project, SidebarView } from '@/lib/types';
+import type { Project, SidebarView, Character, Location, PlotLine, Conflict } from '@/lib/types';
 import { ProjectSelector } from '@/components/literary-ide/project-selector';
 import { Sidebar } from '@/components/literary-ide/sidebar';
 import { Editor } from '@/components/literary-ide/editor';
 import { EditorialBoard } from '@/components/literary-ide/editorial-board';
 import { NewEntityDialogs } from '@/components/literary-ide/new-entity-dialogs';
+import { EntityEditDialogs } from '@/components/literary-ide/entity-edit-dialogs';
 import { NovelMap } from '@/components/literary-ide/novel-map';
 import { Button } from '@/components/ui/button';
 import {
@@ -40,6 +41,8 @@ export default function HomePage() {
   const [project, setProject] = useState<Project | null>(null);
   const [sidebarKey, setSidebarKey] = useState(0);
   const [entityDialogType, setEntityDialogType] = useState<SidebarView | null>(null);
+  const [editEntityType, setEditEntityType] = useState<SidebarView | null>(null);
+  const [editEntity, setEditEntity] = useState<Character | Location | PlotLine | Conflict | null>(null);
   const [loadingProject, setLoadingProject] = useState(false);
   const [showMap, setShowMap] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -253,6 +256,7 @@ export default function HomePage() {
           key={sidebarKey}
           projectId={currentProjectId}
           onAddEntity={(type) => setEntityDialogType(type)}
+          onEditEntity={(type, entity) => { setEditEntityType(type); setEditEntity(entity); }}
         />
 
         {/* Center Editor */}
@@ -275,6 +279,14 @@ export default function HomePage() {
         onEntityCreated={refreshSidebar}
         dialogType={entityDialogType}
         onClose={() => setEntityDialogType(null)}
+      />
+
+      {/* Entity Edit Dialogs */}
+      <EntityEditDialogs
+        editType={editEntityType}
+        editEntity={editEntity}
+        onClose={() => { setEditEntityType(null); setEditEntity(null); }}
+        onEntityUpdated={refreshSidebar}
       />
 
       {/* Novel Map Dialog */}

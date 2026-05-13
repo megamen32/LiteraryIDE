@@ -47,6 +47,43 @@ function toStr(val: unknown): string {
   return String(val).trim();
 }
 
+// --- Dedup/merge helpers ---
+
+type ExistingNamed = { id: string; name: string; description?: string };
+
+function findMatchingByName(name: string, existing: ExistingNamed[]): ExistingNamed | null {
+  const normalized = name.toLowerCase().trim();
+  return existing.find((e) => e.name.toLowerCase().trim() === normalized) || null;
+}
+
+type ExistingConflict = { id: string; description: string; status?: string };
+
+function findSimilarConflict(
+  desc: string,
+  existing: ExistingConflict[]
+): ExistingConflict | null {
+  const words = new Set(
+    desc
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length > 3)
+  );
+  if (words.size === 0) return null;
+  for (const e of existing) {
+    const eWords = new Set(
+      e.description
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((w) => w.length > 3)
+    );
+    if (eWords.size === 0) continue;
+    const intersection = [...words].filter((w) => eWords.has(w));
+    const similarity = intersection.length / Math.max(words.size, eWords.size, 1);
+    if (similarity > 0.6) return e;
+  }
+  return null;
+}
+
 function parseExtractionResponse(text: string): ExtractionResult {
   // Try to extract JSON from the response, handling potential markdown code blocks
   let jsonStr = text.trim();
@@ -135,95 +172,160 @@ export async function POST(request: Request) {
 
     const extracted = parseExtractionResponse(responseText);
 
-    // Create records in the database for each extracted entity
+    // Load existing entities for dedup/merge
+    const existingChars = await db.character.findMany({ where: { projectId } });
+    const existingLocs = await db.location.findMany({ where: { projectId } });
+    const existingPlots = await db.plotLine.findMany({ where: { projectId } });
+    const existingConfs = await db.conflict.findMany({ where: { projectId } });
+
+    // Create or merge records in the database for each extracted entity
     const createdCharacters = [];
     const createdLocations = [];
     const createdPlotLines = [];
     const createdConflicts = [];
+    let mergedCount = 0;
 
-    // Create characters
+    // Characters — match by name (case-insensitive), merge by filling empty fields only
     if (extracted.characters && Array.isArray(extracted.characters)) {
       for (const char of extracted.characters) {
         const name = toStr(char.name);
         if (!name) continue;
         try {
-          const character = await db.character.create({
-            data: {
-              name,
-              description: toStr(char.description),
-              motivation: toStr(char.motivation),
-              traits: toStr(char.traits),
-              role: toStr(char.role),
-              firstAppearanceChId: chapterId,
-              projectId,
-            },
-          });
-          createdCharacters.push(character);
+          const existing = findMatchingByName(name, existingChars);
+          if (existing) {
+            // Merge: only fill fields that are currently empty
+            const character = await db.character.update({
+              where: { id: existing.id },
+              data: {
+                ...(!existing.description && char.description ? { description: toStr(char.description) } : {}),
+                ...(!existing.motivation && char.motivation ? { motivation: toStr(char.motivation) } : {}),
+                ...(!existing.traits && char.traits ? { traits: toStr(char.traits) } : {}),
+                ...(!existing.role && char.role ? { role: toStr(char.role) } : {}),
+              },
+            });
+            createdCharacters.push(character);
+            mergedCount++;
+          } else {
+            // Create new
+            const character = await db.character.create({
+              data: {
+                name,
+                description: toStr(char.description),
+                motivation: toStr(char.motivation),
+                traits: toStr(char.traits),
+                role: toStr(char.role),
+                firstAppearanceChId: chapterId,
+                projectId,
+              },
+            });
+            createdCharacters.push(character);
+            existingChars.push(character); // Add to local list for further dedup within this extraction
+          }
         } catch (err) {
-          console.error("Failed to create extracted character:", err);
+          console.error("Failed to create/update extracted character:", err);
         }
       }
     }
 
-    // Create locations
+    // Locations — match by name (case-insensitive), merge description only if empty
     if (extracted.locations && Array.isArray(extracted.locations)) {
       for (const loc of extracted.locations) {
         const name = toStr(loc.name);
         if (!name) continue;
         try {
-          const location = await db.location.create({
-            data: {
-              name,
-              description: toStr(loc.description),
-              projectId,
-            },
-          });
-          createdLocations.push(location);
+          const existing = findMatchingByName(name, existingLocs);
+          if (existing) {
+            const location = await db.location.update({
+              where: { id: existing.id },
+              data: {
+                ...(!existing.description && loc.description ? { description: toStr(loc.description) } : {}),
+              },
+            });
+            createdLocations.push(location);
+            mergedCount++;
+          } else {
+            const location = await db.location.create({
+              data: {
+                name,
+                description: toStr(loc.description),
+                projectId,
+              },
+            });
+            createdLocations.push(location);
+            existingLocs.push(location);
+          }
         } catch (err) {
-          console.error("Failed to create extracted location:", err);
+          console.error("Failed to create/update extracted location:", err);
         }
       }
     }
 
-    // Create plot lines
+    // Plot lines — match by name (case-insensitive), merge description only if empty, update status
     if (extracted.plotLines && Array.isArray(extracted.plotLines)) {
       for (const pl of extracted.plotLines) {
         const name = toStr(pl.name);
         if (!name) continue;
         try {
-          const plotLine = await db.plotLine.create({
-            data: {
-              name,
-              description: toStr(pl.description),
-              status: toStr(pl.status) || "active",
-              projectId,
-            },
-          });
-          createdPlotLines.push(plotLine);
+          const existing = findMatchingByName(name, existingPlots);
+          if (existing) {
+            const plotLine = await db.plotLine.update({
+              where: { id: existing.id },
+              data: {
+                ...(!existing.description && pl.description ? { description: toStr(pl.description) } : {}),
+                ...(pl.status ? { status: toStr(pl.status) } : {}),
+              },
+            });
+            createdPlotLines.push(plotLine);
+            mergedCount++;
+          } else {
+            const plotLine = await db.plotLine.create({
+              data: {
+                name,
+                description: toStr(pl.description),
+                status: toStr(pl.status) || "active",
+                projectId,
+              },
+            });
+            createdPlotLines.push(plotLine);
+            existingPlots.push(plotLine);
+          }
         } catch (err) {
-          console.error("Failed to create extracted plot line:", err);
+          console.error("Failed to create/update extracted plot line:", err);
         }
       }
     }
 
-    // Create conflicts
+    // Conflicts — match by description similarity (>60% word overlap), update status if similar
     if (extracted.conflicts && Array.isArray(extracted.conflicts)) {
       for (const conf of extracted.conflicts) {
         const description = toStr(conf.description);
         if (!description) continue;
         try {
-          const conflict = await db.conflict.create({
-            data: {
-              description,
-              type: toStr(conf.type) || "external",
-              status: toStr(conf.status) || "unresolved",
-              chapterId,
-              projectId,
-            },
-          });
-          createdConflicts.push(conflict);
+          const existing = findSimilarConflict(description, existingConfs);
+          if (existing) {
+            const conflict = await db.conflict.update({
+              where: { id: existing.id },
+              data: {
+                ...(conf.status ? { status: toStr(conf.status) } : {}),
+              },
+            });
+            createdConflicts.push(conflict);
+            mergedCount++;
+          } else {
+            const conflict = await db.conflict.create({
+              data: {
+                description,
+                type: toStr(conf.type) || "external",
+                status: toStr(conf.status) || "unresolved",
+                chapterId,
+                projectId,
+              },
+            });
+            createdConflicts.push(conflict);
+            existingConfs.push(conflict);
+          }
         } catch (err) {
-          console.error("Failed to create extracted conflict:", err);
+          console.error("Failed to create/update extracted conflict:", err);
         }
       }
     }
@@ -244,6 +346,7 @@ export async function POST(request: Request) {
       plotLines: createdPlotLines,
       conflicts: createdConflicts,
       truncated: wasTruncated,
+      merged: mergedCount,
     }, { status: 201 });
   } catch (error) {
     console.error("Failed to run AI extraction:", error);

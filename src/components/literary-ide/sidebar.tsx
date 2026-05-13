@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Loader2,
   Trash2,
+  Pencil,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -32,9 +33,10 @@ const viewConfig: Record<SidebarView, { icon: typeof BookOpen; label: string; co
 interface SidebarProps {
   projectId: string;
   onAddEntity: (type: SidebarView) => void;
+  onEditEntity: (type: SidebarView, entity: Character | Location | PlotLine | Conflict) => void;
 }
 
-export function Sidebar({ projectId, onAddEntity }: SidebarProps) {
+export function Sidebar({ projectId, onAddEntity, onEditEntity }: SidebarProps) {
   const {
     sidebarView,
     setSidebarView,
@@ -298,14 +300,24 @@ export function Sidebar({ projectId, onAddEntity }: SidebarProps) {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-medium truncate">{char.name}</span>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-5 w-5 opacity-0 group-hover:opacity-100 shrink-0 ml-auto"
-                            onClick={(e) => handleDeleteCharacter(char.id, e)}
-                          >
-                            <Trash2 className="w-3 h-3 text-muted-foreground hover:text-destructive" />
-                          </Button>
+                          <div className="ml-auto flex items-center gap-0.5">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-5 w-5 opacity-0 group-hover:opacity-100 shrink-0"
+                              onClick={(e) => { e.stopPropagation(); onEditEntity('characters', char); }}
+                            >
+                              <Pencil className="w-3 h-3 text-muted-foreground" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-5 w-5 opacity-0 group-hover:opacity-100 shrink-0"
+                              onClick={(e) => handleDeleteCharacter(char.id, e)}
+                            >
+                              <Trash2 className="w-3 h-3 text-muted-foreground hover:text-destructive" />
+                            </Button>
+                          </div>
                         </div>
                         {char.role && (
                           <Badge variant="outline" className="text-[10px] mt-1 px-1.5 py-0">
@@ -364,6 +376,14 @@ export function Sidebar({ projectId, onAddEntity }: SidebarProps) {
                       variant="ghost"
                       size="icon"
                       className="h-5 w-5 opacity-0 group-hover:opacity-100 shrink-0"
+                      onClick={(e) => { e.stopPropagation(); onEditEntity('locations', loc); }}
+                    >
+                      <Pencil className="w-3 h-3 text-muted-foreground" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-5 w-5 opacity-0 group-hover:opacity-100 shrink-0"
                       onClick={(e) => handleDeleteLocation(loc.id, e)}
                     >
                       <Trash2 className="w-3 h-3 text-muted-foreground hover:text-destructive" />
@@ -403,6 +423,14 @@ export function Sidebar({ projectId, onAddEntity }: SidebarProps) {
                         style={{ backgroundColor: pl.color || '#10b981' }}
                       />
                       <span className="text-sm font-medium truncate flex-1">{pl.name}</span>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-5 w-5 opacity-0 group-hover:opacity-100 shrink-0"
+                        onClick={(e) => { e.stopPropagation(); onEditEntity('plotlines', pl); }}
+                      >
+                        <Pencil className="w-3 h-3 text-muted-foreground" />
+                      </Button>
                       <Button
                         variant="ghost"
                         size="icon"
@@ -466,14 +494,24 @@ export function Sidebar({ projectId, onAddEntity }: SidebarProps) {
                           </Badge>
                         </div>
                       </div>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-5 w-5 opacity-0 group-hover:opacity-100 shrink-0"
-                        onClick={(e) => handleDeleteConflict(conf.id, e)}
-                      >
-                        <Trash2 className="w-3 h-3 text-muted-foreground hover:text-destructive" />
-                      </Button>
+                      <div className="flex flex-col gap-0.5 shrink-0">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-5 w-5 opacity-0 group-hover:opacity-100 shrink-0"
+                          onClick={(e) => { e.stopPropagation(); onEditEntity('conflicts', conf); }}
+                        >
+                          <Pencil className="w-3 h-3 text-muted-foreground" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-5 w-5 opacity-0 group-hover:opacity-100 shrink-0"
+                          onClick={(e) => handleDeleteConflict(conf.id, e)}
+                        >
+                          <Trash2 className="w-3 h-3 text-muted-foreground hover:text-destructive" />
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 ))

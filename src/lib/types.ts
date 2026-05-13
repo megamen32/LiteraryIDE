@@ -112,6 +112,7 @@ export interface ExtractedData {
     status: string;
   }>;
   truncated?: boolean;
+  merged?: number;
 }
 
 export type SidebarView = 'chapters' | 'characters' | 'locations' | 'plotlines' | 'conflicts';

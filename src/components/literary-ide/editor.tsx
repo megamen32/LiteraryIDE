@@ -106,9 +106,12 @@ export function Editor({ projectId, chapterId, onChapterUpdate }: EditorProps) {
       // Save first
       await saveChapter(content, title);
       const result = await aiApi.extract({ projectId, chapterId });
-      const msg = result.truncated
+      let msg = result.truncated
         ? 'Карта обновлена! Текст был слишком длинный — проанализирована первая часть.'
         : 'Карта романа обновлена! Персонажи, локации, конфликты извлечены.';
+      if (result.merged && result.merged > 0) {
+        msg += ` (${result.merged} ${result.merged === 1 ? 'сущность обновлена' : result.merged < 5 ? 'сущности обновлены' : 'сущностей обновлено'} вместо дублирования)`;
+      }
       toast.success(msg);
       onChapterUpdate();
     } catch (err) {

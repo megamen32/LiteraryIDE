@@ -54,6 +54,8 @@ export const locationsApi = {
   list: (projectId: string) => fetchAPI<Location[]>(`/projects/${projectId}/locations`),
   create: (projectId: string, data: Partial<Location>) =>
     fetchAPI<Location>(`/projects/${projectId}/locations`, { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: string, data: Partial<Location>) =>
+    fetchAPI<Location>(`/locations/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   delete: (id: string) =>
     fetchAPI<void>(`/locations/${id}`, { method: 'DELETE' }),
 };
