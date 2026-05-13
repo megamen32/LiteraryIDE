@@ -1,70 +1,67 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useAppStore } from '@/lib/store';
-import { aiApi } from '@/lib/api';
-import type { EditorialMode, AnalysisResult } from '@/lib/types';
+import { aiApi, editorialModesApi } from '@/lib/api';
+import type { EditorialModeConfig } from '@/lib/types';
 import {
-  Sparkles,
-  Swords,
-  Theater,
-  Scissors,
-  Flame,
   Loader2,
   PanelRightClose,
   PanelRightOpen,
   MessageSquare,
+  Plus,
+  Pencil,
+  Trash2,
+  Settings2,
+  X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import ReactMarkdown from 'react-markdown';
+import * as LucideIcons from 'lucide-react';
 
-const editorialModes: Record<EditorialMode, {
-  icon: typeof Sparkles;
-  label: string;
-  description: string;
-  color: string;
-  bgClass: string;
-}> = {
-  beauty: {
-    icon: Sparkles,
-    label: 'Красота',
-    description: 'Находит сильные и красивые места',
-    color: 'text-amber-600',
-    bgClass: 'bg-amber-500/10',
-  },
-  conflict: {
-    icon: Swords,
-    label: 'Конфликт',
-    description: 'Находит, где провисает драма',
-    color: 'text-red-600',
-    bgClass: 'bg-red-500/10',
-  },
-  motivation: {
-    icon: Theater,
-    label: 'Мотивация',
-    description: 'Следит за достоверностью персонажей',
-    color: 'text-violet-600',
-    bgClass: 'bg-violet-500/10',
-  },
-  value: {
-    icon: Scissors,
-    label: 'Ценность',
-    description: 'Находит бесполезные сцены',
-    color: 'text-teal-600',
-    bgClass: 'bg-teal-500/10',
-  },
-  devil_advocate: {
-    icon: Flame,
-    label: 'Адвокат дьявола',
-    description: 'Спорит со всеми, собирает итог',
-    color: 'text-orange-600',
-    bgClass: 'bg-orange-500/10',
-  },
-};
+// Icon picker options
+const ICON_OPTIONS = [
+  'Sparkles', 'Swords', 'Theater', 'Scissors', 'Flame',
+  'Eye', 'Heart', 'Brain', 'Shield', 'Zap',
+  'BookOpen', 'Pen', 'Target', 'Compass', 'Search',
+  'MessageCircle', 'Feather', 'Star', 'Lightbulb', 'Crosshair',
+];
+
+const COLOR_OPTIONS = [
+  { label: 'Янтарный', color: 'text-amber-600', bg: 'bg-amber-500/10' },
+  { label: 'Красный', color: 'text-red-600', bg: 'bg-red-500/10' },
+  { label: 'Фиолетовый', color: 'text-violet-600', bg: 'bg-violet-500/10' },
+  { label: 'Бирюзовый', color: 'text-teal-600', bg: 'bg-teal-500/10' },
+  { label: 'Оранжевый', color: 'text-orange-600', bg: 'bg-orange-500/10' },
+  { label: 'Розовый', color: 'text-pink-600', bg: 'bg-pink-500/10' },
+  { label: 'Синий', color: 'text-blue-600', bg: 'bg-blue-500/10' },
+  { label: 'Зелёный', color: 'text-emerald-600', bg: 'bg-emerald-500/10' },
+];
+
+function DynamicIcon({ name, className }: { name: string; className?: string }) {
+  const IconComponent = (LucideIcons as Record<string, React.ComponentType<{ className?: string }>>)[name] || LucideIcons.Sparkles;
+  return <IconComponent className={className} />;
+}
 
 interface EditorialBoardProps {
   projectId: string;
@@ -81,24 +78,65 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
     setIsAnalyzing,
   } = useAppStore();
 
-  const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
-  const [history, setHistory] = useState<AnalysisResult[]>([]);
+  const [modes, setModes] = useState<EditorialModeConfig[]>([]);
+  const [modesLoading, setModesLoading] = useState(true);
+  const [analysis, setAnalysis] = useState<{ content: string; createdAt: string; mode: string } | null>(null);
+  const [history, setHistory] = useState<Array<{ content: string; createdAt: string; mode: string }>>([]);
 
-  const runAnalysis = useCallback(async (mode: EditorialMode) => {
+  // Edit/Create dialog state
+  const [editingMode, setEditingMode] = useState<EditorialModeConfig | null>(null);
+  const [showCreateDialog, setShowCreateDialog] = useState(false);
+  const [editForm, setEditForm] = useState({
+    name: '',
+    icon: 'Sparkles',
+    description: '',
+    systemPrompt: '',
+    color: 'text-amber-600',
+    bgClass: 'bg-amber-500/10',
+  });
+  const [saving, setSaving] = useState(false);
+
+  // Load editorial modes from DB
+  const loadModes = useCallback(async () => {
+    setModesLoading(true);
+    try {
+      const data = await editorialModesApi.list(projectId);
+      setModes(data);
+      // Set active mode to first if not set
+      if (data.length > 0 && !activeEditorialMode) {
+        setActiveEditorialMode(data[0].id);
+      } else if (activeEditorialMode && !data.find((m) => m.id === activeEditorialMode)) {
+        setActiveEditorialMode(data[0]?.id || '');
+      }
+    } catch (err) {
+      console.error('Failed to load editorial modes:', err);
+    } finally {
+      setModesLoading(false);
+    }
+  }, [projectId, activeEditorialMode, setActiveEditorialMode]);
+
+  useEffect(() => {
+    loadModes();
+  }, [loadModes]);
+
+  const activeMode = modes.find((m) => m.id === activeEditorialMode) || modes[0];
+
+  const runAnalysis = useCallback(async (mode: EditorialModeConfig) => {
     if (!chapterId) {
       toast.error('Сначала выберите главу для анализа');
       return;
     }
     setIsAnalyzing(true);
-    setActiveEditorialMode(mode);
+    setActiveEditorialMode(mode.id);
     try {
       const result = await aiApi.analyze({
         projectId,
         chapterId,
-        mode,
+        mode: mode.id,
+        systemPrompt: mode.systemPrompt,
       });
-      setAnalysis(result);
-      setHistory((prev) => [result, ...prev.slice(0, 19)]);
+      setAnalysis({ content: result.content, createdAt: result.createdAt, mode: mode.id });
+      setHistory((prev) => [{ content: result.content, createdAt: result.createdAt, mode: mode.id }, ...prev.slice(0, 19)]);
     } catch (err) {
       console.error('Analysis failed:', err);
       const message = err instanceof Error ? err.message : 'Ошибка анализа';
@@ -108,29 +146,103 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
     }
   }, [chapterId, projectId, setActiveEditorialMode, setIsAnalyzing]);
 
-  const runDevilAdvocate = useCallback(async () => {
-    setIsAnalyzing(true);
-    setActiveEditorialMode('devil_advocate');
-    try {
-      const result = await aiApi.analyze({
-        projectId,
-        chapterId: chapterId || undefined,
-        mode: 'devil_advocate',
-      });
-      setAnalysis(result);
-      setHistory((prev) => [result, ...prev.slice(0, 19)]);
-    } catch (err) {
-      console.error('Devil advocate failed:', err);
-      const message = err instanceof Error ? err.message : 'Ошибка анализа';
-      toast.error(message);
-    } finally {
-      setIsAnalyzing(false);
+  const handleCreateMode = async () => {
+    if (!editForm.name.trim() || !editForm.systemPrompt.trim()) {
+      toast.error('Название и системный промт обязательны');
+      return;
     }
-  }, [chapterId, projectId, setActiveEditorialMode, setIsAnalyzing]);
+    setSaving(true);
+    try {
+      await editorialModesApi.create(projectId, {
+        name: editForm.name.trim(),
+        icon: editForm.icon,
+        description: editForm.description.trim(),
+        systemPrompt: editForm.systemPrompt.trim(),
+        color: editForm.color,
+        bgClass: editForm.bgClass,
+      });
+      toast.success(`Режим "${editForm.name}" создан`);
+      setShowCreateDialog(false);
+      resetEditForm();
+      loadModes();
+    } catch (err) {
+      console.error('Failed to create mode:', err);
+      toast.error('Ошибка создания режима');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUpdateMode = async () => {
+    if (!editingMode || !editForm.name.trim() || !editForm.systemPrompt.trim()) return;
+    setSaving(true);
+    try {
+      await editorialModesApi.update(editingMode.id, {
+        name: editForm.name.trim(),
+        icon: editForm.icon,
+        description: editForm.description.trim(),
+        systemPrompt: editForm.systemPrompt.trim(),
+        color: editForm.color,
+        bgClass: editForm.bgClass,
+      });
+      toast.success(`Режим "${editForm.name}" обновлён`);
+      setEditingMode(null);
+      resetEditForm();
+      loadModes();
+    } catch (err) {
+      console.error('Failed to update mode:', err);
+      toast.error('Ошибка обновления режима');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteMode = async (mode: EditorialModeConfig) => {
+    if (mode.isBuiltIn) {
+      toast.error('Нельзя удалить встроенный режим');
+      return;
+    }
+    try {
+      await editorialModesApi.delete(mode.id);
+      toast.success(`Режим "${mode.name}" удалён`);
+      loadModes();
+    } catch (err) {
+      console.error('Failed to delete mode:', err);
+      toast.error('Ошибка удаления режима');
+    }
+  };
+
+  const resetEditForm = () => {
+    setEditForm({
+      name: '',
+      icon: 'Sparkles',
+      description: '',
+      systemPrompt: '',
+      color: 'text-amber-600',
+      bgClass: 'bg-amber-500/10',
+    });
+  };
+
+  const openEditDialog = (mode: EditorialModeConfig) => {
+    setEditingMode(mode);
+    setEditForm({
+      name: mode.name,
+      icon: mode.icon,
+      description: mode.description,
+      systemPrompt: mode.systemPrompt,
+      color: mode.color,
+      bgClass: mode.bgClass,
+    });
+  };
+
+  const openCreateDialog = () => {
+    resetEditForm();
+    setShowCreateDialog(true);
+  };
 
   if (!rightPanelOpen) {
     return (
-      <div className="w-12 border-l border-border bg-card flex flex-col items-center py-3 gap-1">
+      <div className="w-12 border-l border-border bg-card flex flex-col items-center py-3 gap-1 shrink-0">
         <Button
           variant="ghost"
           size="icon"
@@ -139,24 +251,22 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
         >
           <PanelRightOpen className="w-4 h-4" />
         </Button>
-        {Object.entries(editorialModes).map(([key, config]) => {
-          const Icon = config.icon;
-          return (
-            <Button
-              key={key}
-              variant="ghost"
-              size="icon"
-              className={cn('h-9 w-9', activeEditorialMode === key && config.bgClass)}
-              onClick={() => {
-                setActiveEditorialMode(key as EditorialMode);
-                setRightPanelOpen(true);
-              }}
-              disabled={isAnalyzing}
-            >
-              <Icon className={cn('w-4 h-4', config.color)} />
-            </Button>
-          );
-        })}
+        {modes.map((mode) => (
+          <Button
+            key={mode.id}
+            variant="ghost"
+            size="icon"
+            className={cn('h-9 w-9', activeEditorialMode === mode.id && mode.bgClass)}
+            onClick={() => {
+              setActiveEditorialMode(mode.id);
+              setRightPanelOpen(true);
+            }}
+            disabled={isAnalyzing}
+            title={mode.name}
+          >
+            <DynamicIcon name={mode.icon} className={cn('w-4 h-4', mode.color)} />
+          </Button>
+        ))}
       </div>
     );
   }
@@ -175,43 +285,76 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
           <MessageSquare className="w-4 h-4 text-amber-600" />
           <h2 className="text-sm font-semibold">Редакционная коллегия</h2>
         </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          onClick={() => setRightPanelOpen(false)}
-        >
-          <PanelRightClose className="w-4 h-4" />
-        </Button>
+        <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7"
+            onClick={openCreateDialog}
+            title="Создать режим"
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7"
+            onClick={() => setRightPanelOpen(false)}
+          >
+            <PanelRightClose className="w-4 h-4" />
+          </Button>
+        </div>
       </div>
 
       {/* Mode Selection */}
       <div className="px-3 py-2 border-b border-border">
         <div className="flex flex-wrap gap-1.5">
-          {Object.entries(editorialModes).map(([key, config]) => {
-            const Icon = config.icon;
-            const isActive = activeEditorialMode === key;
+          {modes.map((mode) => {
+            const isActive = activeEditorialMode === mode.id;
             return (
-              <Button
-                key={key}
-                variant="outline"
-                size="sm"
-                className={cn(
-                  'h-7 px-2.5 text-xs gap-1.5',
-                  isActive && `${config.bgClass} border-current ${config.color}`
-                )}
-                onClick={() => setActiveEditorialMode(key as EditorialMode)}
-                disabled={isAnalyzing}
-              >
-                <Icon className="w-3 h-3" />
-                {config.label}
-              </Button>
+              <div key={mode.id} className="group relative">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className={cn(
+                    'h-7 px-2.5 text-xs gap-1.5 pr-7',
+                    isActive && `${mode.bgClass} border-current ${mode.color}`
+                  )}
+                  onClick={() => setActiveEditorialMode(mode.id)}
+                  disabled={isAnalyzing}
+                >
+                  <DynamicIcon name={mode.icon} className="w-3 h-3" />
+                  {mode.name}
+                </Button>
+                {/* Edit/Delete buttons on hover */}
+                <div className="absolute -right-0.5 -top-0.5 flex gap-0 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                  <button
+                    className="h-4 w-4 rounded-full bg-muted flex items-center justify-center hover:bg-amber-500/20"
+                    onClick={(e) => { e.stopPropagation(); openEditDialog(mode); }}
+                    title="Редактировать"
+                  >
+                    <Pencil className="w-2 h-2" />
+                  </button>
+                  {!mode.isBuiltIn && (
+                    <button
+                      className="h-4 w-4 rounded-full bg-muted flex items-center justify-center hover:bg-red-500/20"
+                      onClick={(e) => { e.stopPropagation(); handleDeleteMode(mode); }}
+                      title="Удалить"
+                    >
+                      <Trash2 className="w-2 h-2" />
+                    </button>
+                  )}
+                </div>
+              </div>
             );
           })}
         </div>
-        <p className="text-[11px] text-muted-foreground mt-2">
-          {editorialModes[activeEditorialMode].description}
-        </p>
+        {activeMode && (
+          <p className="text-[11px] text-muted-foreground mt-2 flex items-center gap-1">
+            <DynamicIcon name={activeMode.icon} className={cn('w-3 h-3', activeMode.color)} />
+            {activeMode.description}
+          </p>
+        )}
       </div>
 
       {/* Analysis Content */}
@@ -228,18 +371,13 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
               <Button
                 className={cn(
                   'w-full mb-4 gap-2',
-                  activeEditorialMode === 'devil_advocate'
-                    ? 'bg-orange-600 hover:bg-orange-700 text-white'
+                  activeMode
+                    ? `${activeMode.bgClass} ${activeMode.color} border-current hover:opacity-80`
                     : 'bg-amber-600 hover:bg-amber-700 text-white'
                 )}
-                onClick={() => {
-                  if (activeEditorialMode === 'devil_advocate') {
-                    runDevilAdvocate();
-                  } else {
-                    runAnalysis(activeEditorialMode);
-                  }
-                }}
-                disabled={isAnalyzing}
+                variant="outline"
+                onClick={() => activeMode && runAnalysis(activeMode)}
+                disabled={isAnalyzing || !activeMode}
               >
                 {isAnalyzing ? (
                   <>
@@ -248,21 +386,18 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
                   </>
                 ) : (
                   <>
-                    {(() => {
-                      const Icon = editorialModes[activeEditorialMode].icon;
-                      return <Icon className="w-4 h-4" />;
-                    })()}
+                    {activeMode && <DynamicIcon name={activeMode.icon} className="w-4 h-4" />}
                     Запустить анализ
                   </>
                 )}
               </Button>
 
               {/* Result */}
-              {analysis && (
+              {analysis && activeMode && (
                 <div className="prose prose-sm dark:prose-invert max-w-none">
                   <div className="flex items-center gap-2 mb-3">
-                    <Badge variant="outline" className={cn('text-[10px] px-1.5', editorialModes[activeEditorialMode].color)}>
-                      {editorialModes[activeEditorialMode].label}
+                    <Badge variant="outline" className={cn('text-[10px] px-1.5', activeMode.color)}>
+                      {activeMode.name}
                     </Badge>
                     <span className="text-[10px] text-muted-foreground">
                       {new Date(analysis.createdAt).toLocaleTimeString('ru-RU')}
@@ -288,19 +423,19 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
                   <h3 className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-3">
                     Предыдущие анализы
                   </h3>
-                  <div className="space-y-2">
-                    {history.slice(1).map((item) => {
-                      const modeConfig = editorialModes[item.mode as EditorialMode];
+                  <div className="space-y-2 max-h-64 overflow-y-auto">
+                    {history.slice(1).map((item, i) => {
+                      const modeConfig = modes.find((m) => m.id === item.mode);
                       return (
                         <div
-                          key={item.id}
+                          key={i}
                           className="p-2.5 rounded-lg border border-border hover:border-amber-500/30 cursor-pointer transition-colors"
                           onClick={() => setAnalysis(item)}
                         >
                           <div className="flex items-center gap-2 mb-1">
                             {modeConfig && (
                               <Badge variant="outline" className={cn('text-[10px] px-1.5', modeConfig.color)}>
-                                {modeConfig.label}
+                                {modeConfig.name}
                               </Badge>
                             )}
                             <span className="text-[10px] text-muted-foreground">
@@ -320,6 +455,158 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
           )}
         </div>
       </ScrollArea>
+
+      {/* Create Mode Dialog */}
+      <Dialog open={showCreateDialog} onOpenChange={(open) => { if (!open) setShowCreateDialog(false); }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Plus className="w-5 h-5 text-amber-600" />
+              Новый редактор
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 mt-4">
+            <ModeForm editForm={editForm} setEditForm={setEditForm} />
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => { setShowCreateDialog(false); resetEditForm(); }}
+              >
+                Отмена
+              </Button>
+              <Button
+                className="flex-1 bg-amber-600 hover:bg-amber-700 text-white"
+                onClick={handleCreateMode}
+                disabled={saving || !editForm.name.trim() || !editForm.systemPrompt.trim()}
+              >
+                {saving ? 'Создание...' : 'Создать'}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Mode Dialog */}
+      <Dialog open={!!editingMode} onOpenChange={(open) => { if (!open) setEditingMode(null); }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Settings2 className="w-5 h-5 text-amber-600" />
+              Редактировать: {editingMode?.name}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 mt-4">
+            {editingMode?.isBuiltIn && (
+              <p className="text-xs text-amber-600 bg-amber-500/10 p-2 rounded">
+                Встроенный режим — можно изменить промт и описание, но нельзя удалить
+              </p>
+            )}
+            <ModeForm editForm={editForm} setEditForm={setEditForm} />
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => { setEditingMode(null); resetEditForm(); }}
+              >
+                Отмена
+              </Button>
+              <Button
+                className="flex-1 bg-amber-600 hover:bg-amber-700 text-white"
+                onClick={handleUpdateMode}
+                disabled={saving || !editForm.name.trim() || !editForm.systemPrompt.trim()}
+              >
+                {saving ? 'Сохранение...' : 'Сохранить'}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
+  );
+}
+
+/** Shared form for creating/editing editorial modes */
+function ModeForm({
+  editForm,
+  setEditForm,
+}: {
+  editForm: { name: string; icon: string; description: string; systemPrompt: string; color: string; bgClass: string };
+  setEditForm: React.Dispatch<React.SetStateAction<typeof editForm>>;
+}) {
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <Label>Название</Label>
+          <Input
+            placeholder="Название режима"
+            value={editForm.name}
+            onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
+          />
+        </div>
+        <div>
+          <Label>Иконка</Label>
+          <Select value={editForm.icon} onValueChange={(v) => setEditForm((f) => ({ ...f, icon: v }))}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ICON_OPTIONS.map((icon) => (
+                <SelectItem key={icon} value={icon}>
+                  <span className="flex items-center gap-2">
+                    <DynamicIcon name={icon} className="w-3.5 h-3.5" />
+                    {icon}
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      <div>
+        <Label>Описание</Label>
+        <Input
+          placeholder="Краткое описание роли редактора"
+          value={editForm.description}
+          onChange={(e) => setEditForm((f) => ({ ...f, description: e.target.value }))}
+        />
+      </div>
+
+      <div>
+        <Label>Цвет</Label>
+        <div className="flex flex-wrap gap-1.5">
+          {COLOR_OPTIONS.map((opt) => (
+            <button
+              key={opt.color}
+              className={cn(
+                'px-2.5 py-1 rounded text-xs border transition-colors',
+                editForm.color === opt.color
+                  ? `${opt.bg} ${opt.color} border-current`
+                  : 'border-border hover:border-amber-500/30'
+              )}
+              onClick={() => setEditForm((f) => ({ ...f, color: opt.color, bgClass: opt.bg }))}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <Label>Системный промт</Label>
+        <Textarea
+          placeholder="Ты — редактор, который..."
+          value={editForm.systemPrompt}
+          onChange={(e) => setEditForm((f) => ({ ...f, systemPrompt: e.target.value }))}
+          rows={8}
+          className="text-sm"
+        />
+        <p className="text-[10px] text-muted-foreground mt-1">
+          Этот промт определяет поведение AI-редактора. Чем точнее описана роль, тем качественнее анализ.
+        </p>
+      </div>
+    </>
   );
 }

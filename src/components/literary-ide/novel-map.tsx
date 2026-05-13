@@ -1,8 +1,8 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { charactersApi, locationsApi, plotLinesApi, conflictsApi } from '@/lib/api';
-import type { Character, Location, PlotLine, Conflict } from '@/lib/types';
+import { charactersApi, locationsApi, plotLinesApi, conflictsApi, relationsApi } from '@/lib/api';
+import type { Character, Location, PlotLine, Conflict, EntityRelation } from '@/lib/types';
 import {
   Dialog,
   DialogContent,
@@ -29,35 +29,47 @@ interface MapNode {
   color: string;
   detail: string;
   status?: string;
+  source?: string;
 }
 
 interface MapEdge {
   from: string;
   to: string;
   label: string;
-  type: 'appears_in' | 'involved_in' | 'located_at' | 'part_of';
+  type: string;
+  description: string;
 }
 
-// Force-directed layout algorithm
-function runForceLayout(nodes: MapNode[], edges: MapEdge[], iterations = 100) {
+// Relaxation layout algorithm — positions related entities closer based on shared connections
+function runRelaxationLayout(nodes: MapNode[], edges: MapEdge[], iterations = 120) {
   if (nodes.length === 0) return;
 
-  const repulsionStrength = 5000;
-  const attractionStrength = 0.01;
-  const damping = 0.9;
+  const repulsionStrength = 4000;
+  const attractionStrength = 0.015;
+  const damping = 0.88;
 
-  // Initialize velocities
+  // Build adjacency for similarity-based attraction boost
+  const adjacency = new Map<string, Set<string>>();
+  nodes.forEach((n) => adjacency.set(n.id, new Set()));
+  edges.forEach((e) => {
+    adjacency.get(e.from)?.add(e.to);
+    adjacency.get(e.to)?.add(e.from);
+  });
+
   const velocities = new Map<string, { vx: number; vy: number }>();
   nodes.forEach((n) => velocities.set(n.id, { vx: 0, vy: 0 }));
 
   for (let iter = 0; iter < iterations; iter++) {
-    // Repulsion between all pairs
+    // Repulsion between all pairs — stronger for same-type nodes
     for (let i = 0; i < nodes.length; i++) {
       for (let j = i + 1; j < nodes.length; j++) {
         const dx = nodes[j].x - nodes[i].x;
         const dy = nodes[j].y - nodes[i].y;
         const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
-        const force = repulsionStrength / (dist * dist);
+
+        // Same type = more repulsion (spread out characters, etc.)
+        const typeMultiplier = nodes[i].type === nodes[j].type ? 1.5 : 1;
+        const force = (repulsionStrength * typeMultiplier) / (dist * dist);
         const fx = (dx / dist) * force;
         const fy = (dy / dist) * force;
         velocities.get(nodes[i].id)!.vx -= fx;
@@ -67,7 +79,7 @@ function runForceLayout(nodes: MapNode[], edges: MapEdge[], iterations = 100) {
       }
     }
 
-    // Attraction along edges
+    // Attraction along edges — stronger for connected nodes
     for (const edge of edges) {
       const from = nodes.find((n) => n.id === edge.from);
       const to = nodes.find((n) => n.id === edge.to);
@@ -82,6 +94,34 @@ function runForceLayout(nodes: MapNode[], edges: MapEdge[], iterations = 100) {
       velocities.get(from.id)!.vy += fy;
       velocities.get(to.id)!.vx -= fx;
       velocities.get(to.id)!.vy -= fy;
+    }
+
+    // Extra attraction for nodes that share connections (text similarity proxy)
+    // If two nodes both connect to the same third node, pull them slightly closer
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const neighbors_i = adjacency.get(nodes[i].id);
+        const neighbors_j = adjacency.get(nodes[j].id);
+        if (!neighbors_i || !neighbors_j) continue;
+
+        // Count shared neighbors
+        let shared = 0;
+        neighbors_i.forEach((n) => { if (neighbors_j.has(n)) shared++; });
+
+        if (shared > 0) {
+          const dx = nodes[j].x - nodes[i].x;
+          const dy = nodes[j].y - nodes[i].y;
+          const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
+          // Gentle attraction proportional to shared neighbors
+          const force = 0.003 * shared;
+          const fx = (dx / dist) * force * dist * 0.1;
+          const fy = (dy / dist) * force * dist * 0.1;
+          velocities.get(nodes[i].id)!.vx += fx;
+          velocities.get(nodes[i].id)!.vy += fy;
+          velocities.get(nodes[j].id)!.vx -= fx;
+          velocities.get(nodes[j].id)!.vy -= fy;
+        }
+      }
     }
 
     // Apply velocities with damping
@@ -113,17 +153,18 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [chars, locs, plots, confs] = await Promise.all([
+      const [chars, locs, plots, confs, relations] = await Promise.all([
         charactersApi.list(projectId),
         locationsApi.list(projectId),
         plotLinesApi.list(projectId),
         conflictsApi.list(projectId),
+        relationsApi.list(projectId),
       ]);
 
       const newNodes: MapNode[] = [];
       const newEdges: MapEdge[] = [];
 
-      // Characters - spread randomly in center area
+      // Characters - spread in center area
       chars.forEach((c: Character, i: number) => {
         const angle = (2 * Math.PI * i) / Math.max(chars.length, 1) - Math.PI / 2;
         const radius = 180 + Math.random() * 60;
@@ -135,10 +176,11 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
           y: 400 + radius * Math.sin(angle),
           color: c.color || '#f59e0b',
           detail: `${c.role ? `Роль: ${c.role}\n` : ''}${c.motivation ? `Мотивация: ${c.motivation}\n` : ''}${c.traits ? `Черты: ${c.traits}` : ''}`,
+          source: c.source,
         });
       });
 
-      // Locations - spread in outer area
+      // Locations - outer area
       locs.forEach((l: Location, i: number) => {
         const angle = (2 * Math.PI * i) / Math.max(locs.length, 1) + Math.PI / 6;
         const radius = 300 + Math.random() * 60;
@@ -150,6 +192,7 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
           y: 400 + radius * Math.sin(angle),
           color: '#14b8a6',
           detail: l.description,
+          source: l.source,
         });
       });
 
@@ -166,6 +209,7 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
           color: p.color || '#8b5cf6',
           detail: p.description,
           status: p.status,
+          source: p.source,
         });
       });
 
@@ -187,53 +231,32 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
           color: '#ef4444',
           detail: c.description,
           status: c.status,
+          source: c.source,
         });
       });
 
-      // Smart entity connections from conflicts
-      // Connect characters to conflicts they're mentioned in
-      for (const conf of confs) {
-        const confDesc = conf.description.toLowerCase();
-        for (const char of chars) {
-          if (confDesc.includes(char.name.toLowerCase())) {
-            newEdges.push({
-              from: `char-${char.id}`,
-              to: `conf-${conf.id}`,
-              label: 'участвует',
-              type: 'involved_in',
-            });
-          }
-        }
-        // Connect locations to conflicts they're mentioned in
-        for (const loc of locs) {
-          if (confDesc.includes(loc.name.toLowerCase())) {
-            newEdges.push({
-              from: `loc-${loc.id}`,
-              to: `conf-${conf.id}`,
-              label: 'место',
-              type: 'located_at',
-            });
-          }
+      // Build edges from LLM-generated relationships in DB
+      for (const rel of relations) {
+        const fromNodeId = `${rel.fromType === 'plotline' ? 'plot' : rel.fromType.slice(0, 4)}-${rel.fromId}`;
+        const toNodeId = `${rel.toType === 'plotline' ? 'plot' : rel.toType.slice(0, 4)}-${rel.toId}`;
+
+        // Verify both nodes exist
+        const fromExists = newNodes.some((n) => n.id === fromNodeId);
+        const toExists = newNodes.some((n) => n.id === toNodeId);
+
+        if (fromExists && toExists) {
+          newEdges.push({
+            from: fromNodeId,
+            to: toNodeId,
+            label: rel.relationType,
+            type: rel.relationType,
+            description: rel.description,
+          });
         }
       }
 
-      // Connect characters to plotlines they're mentioned in
-      for (const plot of plots) {
-        const plotDesc = (plot.name + ' ' + plot.description).toLowerCase();
-        for (const char of chars) {
-          if (plotDesc.includes(char.name.toLowerCase())) {
-            newEdges.push({
-              from: `char-${char.id}`,
-              to: `plot-${plot.id}`,
-              label: '',
-              type: 'part_of',
-            });
-          }
-        }
-      }
-
-      // Run force-directed layout
-      runForceLayout(newNodes, newEdges, 100);
+      // Run relaxation layout
+      runRelaxationLayout(newNodes, newEdges, 120);
 
       setNodes(newNodes);
       setEdges(newEdges);
@@ -248,13 +271,6 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
     if (open) loadData();
   }, [open, loadData]);
 
-  const typeIcons: Record<string, typeof Users> = {
-    character: Users,
-    location: MapPin,
-    plotline: GitBranch,
-    conflict: Swords,
-  };
-
   const statusColors: Record<string, string> = {
     active: 'text-emerald-600',
     resolved: 'text-amber-600',
@@ -262,7 +278,7 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
     unresolved: 'text-red-600',
   };
 
-  // Canvas panning — only when not dragging a node
+  // Canvas panning
   const handleMouseDown = (e: React.MouseEvent) => {
     if (draggedNode) return;
     setIsPanning(true);
@@ -308,37 +324,54 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
   };
 
   // Edge style helpers
-  const getEdgeColor = (type: MapEdge['type']) => {
-    switch (type) {
-      case 'involved_in':
-        return '#ef4444'; // warm red for conflict connections
-      case 'located_at':
-        return '#14b8a6'; // cool teal for location connections
-      case 'part_of':
-        return '#8b5cf6'; // purple for plotline connections
-      case 'appears_in':
-        return '#6b7280'; // gray for generic
-      default:
-        return '#6b7280';
-    }
+  const getEdgeColor = (type: string) => {
+    const colors: Record<string, string> = {
+      involved_in: '#ef4444',
+      opposes: '#dc2626',
+      hates: '#b91c1c',
+      located_at: '#14b8a6',
+      appears_in: '#14b8a6',
+      part_of: '#8b5cf6',
+      allied_with: '#10b981',
+      loves: '#ec4899',
+      mentors: '#f59e0b',
+      related_to: '#6366f1',
+      other: '#6b7280',
+    };
+    return colors[type] || '#6b7280';
   };
 
-  const getEdgeDashArray = (type: MapEdge['type']) => {
-    switch (type) {
-      case 'involved_in':
-        return 'none'; // solid for character-conflict
-      case 'located_at':
-        return '6,4'; // dashed for location connections
-      case 'part_of':
-        return '3,3'; // dotted for plotline connections
-      case 'appears_in':
-        return 'none';
-      default:
-        return 'none';
-    }
+  const getEdgeDashArray = (type: string) => {
+    const dash: Record<string, string> = {
+      involved_in: 'none',
+      opposes: '8,4',
+      located_at: '6,4',
+      appears_in: '6,4',
+      part_of: '3,3',
+      allied_with: 'none',
+      loves: '2,4',
+      hates: '8,4',
+      mentors: '4,4',
+      related_to: '2,2',
+      other: '4,2',
+    };
+    return dash[type] || '4,2';
   };
 
-  // Update selected node when nodes move (during drag)
+  const relationTypeLabels: Record<string, string> = {
+    involved_in: 'участвует',
+    located_at: 'место',
+    appears_in: 'появляется',
+    part_of: 'часть',
+    opposes: 'противостоит',
+    allied_with: 'союзник',
+    loves: 'любит',
+    hates: 'ненавидит',
+    mentors: 'наставляет',
+    related_to: 'родство',
+    other: 'связь',
+  };
+
   const currentSelectedNode = selectedNode
     ? nodes.find((n) => n.id === selectedNode.id) || selectedNode
     : null;
@@ -351,6 +384,9 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
             <DialogTitle className="flex items-center gap-2">
               <GitBranch className="w-5 h-5 text-amber-600" />
               Карта романа
+              <Badge variant="outline" className="text-[10px] ml-2">
+                {nodes.length} узлов · {edges.length} связей
+              </Badge>
             </DialogTitle>
             <div className="flex items-center gap-2">
               <Button
@@ -393,6 +429,14 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
             <div className="flex items-center justify-center h-full">
               <p className="text-muted-foreground">Загрузка карты...</p>
             </div>
+          ) : nodes.length === 0 ? (
+            <div className="flex items-center justify-center h-full">
+              <div className="text-center">
+                <GitBranch className="w-12 h-12 mx-auto mb-3 text-muted-foreground/30" />
+                <p className="text-muted-foreground">Карта пуста</p>
+                <p className="text-sm text-muted-foreground/60">Используйте «Извлечь карту» в редакторе</p>
+              </div>
+            </div>
           ) : (
             <svg
               ref={svgRef}
@@ -425,7 +469,6 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
 
                 const midX = (fromNode.x + toNode.x) / 2;
                 const midY = (fromNode.y + toNode.y) / 2;
-                // Offset the control point perpendicular to the line
                 const dx = toNode.x - fromNode.x;
                 const dy = toNode.y - fromNode.y;
                 const len = Math.sqrt(dx * dx + dy * dy);
@@ -435,6 +478,7 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
 
                 const edgeColor = getEdgeColor(edge.type);
                 const dashArray = getEdgeDashArray(edge.type);
+                const label = relationTypeLabels[edge.type] || edge.type;
 
                 return (
                   <g key={`edge-${i}`}>
@@ -446,19 +490,17 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
                       strokeDasharray={dashArray}
                       opacity={0.45}
                     />
-                    {edge.label && (
-                      <text
-                        x={cx}
-                        y={cy - 5}
-                        textAnchor="middle"
-                        fill={edgeColor}
-                        fontSize="9"
-                        opacity={0.7}
-                        fontWeight="500"
-                      >
-                        {edge.label}
-                      </text>
-                    )}
+                    <text
+                      x={cx}
+                      y={cy - 5}
+                      textAnchor="middle"
+                      fill={edgeColor}
+                      fontSize="9"
+                      opacity={0.7}
+                      fontWeight="500"
+                    >
+                      {label}
+                    </text>
                   </g>
                 );
               })}
@@ -480,7 +522,6 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
                     }}
                     className={isDragged ? 'cursor-grabbing' : 'cursor-grab'}
                   >
-                    {/* Glow effect for selected */}
                     {isSelected && (
                       <circle
                         cx={node.x}
@@ -493,8 +534,6 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
                         filter="url(#glow)"
                       />
                     )}
-
-                    {/* Drag highlight ring */}
                     {isDragged && (
                       <circle
                         cx={node.x}
@@ -508,88 +547,47 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
                       />
                     )}
 
-                    {/* Node shape */}
-                    {node.type === 'character' ? (
+                    {/* Author source indicator */}
+                    {node.source === 'author' && (
                       <circle
-                        cx={node.x}
-                        cy={node.y}
-                        r={size}
-                        fill={node.color}
-                        opacity={0.9}
+                        cx={node.x + size - 2}
+                        cy={node.y - size + 2}
+                        r={4}
+                        fill="#f59e0b"
                         stroke="white"
-                        strokeWidth="2"
-                      />
-                    ) : node.type === 'location' ? (
-                      <rect
-                        x={node.x - size}
-                        y={node.y - size}
-                        width={size * 2}
-                        height={size * 2}
-                        rx={6}
-                        fill={node.color}
-                        opacity={0.9}
-                        stroke="white"
-                        strokeWidth="2"
-                      />
-                    ) : node.type === 'plotline' ? (
-                      <polygon
-                        points={`${node.x},${node.y - size} ${node.x + size},${node.y} ${node.x},${node.y + size} ${node.x - size},${node.y}`}
-                        fill={node.color}
-                        opacity={0.9}
-                        stroke="white"
-                        strokeWidth="2"
-                      />
-                    ) : (
-                      <polygon
-                        points={`${node.x},${node.y - size} ${node.x + size},${node.y + size * 0.6} ${node.x - size},${node.y + size * 0.6}`}
-                        fill={node.color}
-                        opacity={0.9}
-                        stroke="white"
-                        strokeWidth="2"
+                        strokeWidth="1.5"
                       />
                     )}
 
-                    {/* Node icon/initial for characters */}
+                    {node.type === 'character' ? (
+                      <circle cx={node.x} cy={node.y} r={size} fill={node.color} opacity={0.9} stroke="white" strokeWidth="2" />
+                    ) : node.type === 'location' ? (
+                      <rect x={node.x - size} y={node.y - size} width={size * 2} height={size * 2} rx={6} fill={node.color} opacity={0.9} stroke="white" strokeWidth="2" />
+                    ) : node.type === 'plotline' ? (
+                      <polygon points={`${node.x},${node.y - size} ${node.x + size},${node.y} ${node.x},${node.y + size} ${node.x - size},${node.y}`} fill={node.color} opacity={0.9} stroke="white" strokeWidth="2" />
+                    ) : (
+                      <polygon points={`${node.x},${node.y - size} ${node.x + size},${node.y + size * 0.6} ${node.x - size},${node.y + size * 0.6}`} fill={node.color} opacity={0.9} stroke="white" strokeWidth="2" />
+                    )}
+
                     {node.type === 'character' && (
-                      <text
-                        x={node.x}
-                        y={node.y + 5}
-                        textAnchor="middle"
-                        fill="white"
-                        fontSize="16"
-                        fontWeight="bold"
-                      >
+                      <text x={node.x} y={node.y + 5} textAnchor="middle" fill="white" fontSize="16" fontWeight="bold">
                         {node.label.charAt(0)}
                       </text>
                     )}
 
-                    {/* Label */}
-                    <text
-                      x={node.x}
-                      y={node.y + size + 18}
-                      textAnchor="middle"
-                      fill="currentColor"
-                      className="text-foreground"
-                      fontSize="12"
-                      fontWeight="500"
-                    >
+                    <text x={node.x} y={node.y + size + 18} textAnchor="middle" fill="currentColor" className="text-foreground" fontSize="12" fontWeight="500">
                       {node.label}
                     </text>
 
-                    {/* Status indicator */}
                     {node.status && (
                       <circle
                         cx={node.x + size - 4}
                         cy={node.y - size + 4}
                         r={5}
                         fill={
-                          node.status === 'active'
-                            ? '#10b981'
-                            : node.status === 'resolved'
-                              ? '#f59e0b'
-                              : node.status === 'unresolved'
-                                ? '#ef4444'
-                                : '#6b7280'
+                          node.status === 'active' ? '#10b981' :
+                          node.status === 'resolved' ? '#f59e0b' :
+                          node.status === 'unresolved' ? '#ef4444' : '#6b7280'
                         }
                         stroke="white"
                         strokeWidth="1.5"
@@ -601,88 +599,33 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
 
               {/* Legend */}
               <g transform="translate(20, 20)">
-                <rect
-                  x="0"
-                  y="0"
-                  width="180"
-                  height="170"
-                  rx="8"
-                  fill="var(--background)"
-                  stroke="var(--border)"
-                  opacity="0.92"
-                />
-                <text x="10" y="22" fill="currentColor" fontSize="12" fontWeight="600">
-                  Легенда
-                </text>
+                <rect x="0" y="0" width="190" height="200" rx="8" fill="var(--background)" stroke="var(--border)" opacity="0.92" />
+                <text x="10" y="22" fill="currentColor" fontSize="12" fontWeight="600">Легенда</text>
 
-                {/* Node types */}
                 <circle cx="20" cy="40" r="8" fill="#f59e0b" />
-                <text x="35" y="44" fill="currentColor" fontSize="11">
-                  Персонаж
-                </text>
+                <text x="35" y="44" fill="currentColor" fontSize="11">Персонаж</text>
                 <rect x="12" y="55" width="16" height="16" rx="3" fill="#14b8a6" />
-                <text x="35" y="67" fill="currentColor" fontSize="11">
-                  Локация
-                </text>
-                <polygon
-                  points="20,78 28,88 20,98 12,88"
-                  fill="#8b5cf6"
-                />
-                <text x="35" y="92" fill="currentColor" fontSize="11">
-                  Сюжетная линия
-                </text>
-                <polygon
-                  points="20,106 28,118 12,118"
-                  fill="#ef4444"
-                />
-                <text x="35" y="115" fill="currentColor" fontSize="11">
-                  Конфликт
-                </text>
+                <text x="35" y="67" fill="currentColor" fontSize="11">Локация</text>
+                <polygon points="20,78 28,88 20,98 12,88" fill="#8b5cf6" />
+                <text x="35" y="92" fill="currentColor" fontSize="11">Сюжетная линия</text>
+                <polygon points="20,106 28,118 12,118" fill="#ef4444" />
+                <text x="35" y="115" fill="currentColor" fontSize="11">Конфликт</text>
+
+                {/* Source indicator */}
+                <circle cx="20" cy="133" r="4" fill="#f59e0b" stroke="white" strokeWidth="1.5" />
+                <text x="35" y="137" fill="currentColor" fontSize="10">Отредактировано автором</text>
 
                 {/* Edge types */}
-                <line
-                  x1="10"
-                  y1="133"
-                  x2="30"
-                  y2="133"
-                  stroke="#ef4444"
-                  strokeWidth="1.5"
-                  opacity="0.7"
-                />
-                <text x="35" y="137" fill="currentColor" fontSize="10">
-                  Персонаж → Конфликт
-                </text>
-                <line
-                  x1="10"
-                  y1="148"
-                  x2="30"
-                  y2="148"
-                  stroke="#14b8a6"
-                  strokeWidth="1.5"
-                  strokeDasharray="6,4"
-                  opacity="0.7"
-                />
-                <text x="35" y="152" fill="currentColor" fontSize="10">
-                  Локация → Конфликт
-                </text>
-                <line
-                  x1="10"
-                  y1="163"
-                  x2="30"
-                  y2="163"
-                  stroke="#8b5cf6"
-                  strokeWidth="1.5"
-                  strokeDasharray="3,3"
-                  opacity="0.7"
-                />
-                <text x="35" y="167" fill="currentColor" fontSize="10">
-                  Персонаж → Сюжет
-                </text>
+                <line x1="10" y1="155" x2="30" y2="155" stroke="#ef4444" strokeWidth="1.5" opacity="0.7" />
+                <text x="35" y="159" fill="currentColor" fontSize="10">Конфликт/Участие</text>
+                <line x1="10" y1="170" x2="30" y2="170" stroke="#14b8a6" strokeWidth="1.5" strokeDasharray="6,4" opacity="0.7" />
+                <text x="35" y="174" fill="currentColor" fontSize="10">Локация/Появление</text>
+                <line x1="10" y1="185" x2="30" y2="185" stroke="#8b5cf6" strokeWidth="1.5" strokeDasharray="3,3" opacity="0.7" />
+                <text x="35" y="189" fill="currentColor" fontSize="10">Сюжет/Часть</text>
               </g>
 
-              {/* Hint text */}
               <text x="990" y="790" textAnchor="end" fill="currentColor" fontSize="10" opacity="0.4">
-                Перетаскивайте узлы • Панорамирование фоном
+                Перетаскивайте узлы • Панорамирование фоном • Связи построены AI
               </text>
             </svg>
           )}
@@ -709,14 +652,13 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
                             ? 'Сюжет'
                             : 'Конфликт'}
                     </Badge>
+                    {currentSelectedNode.source === 'author' && (
+                      <Badge variant="outline" className="text-[10px] px-1.5 text-amber-600 border-amber-500/30">
+                        автор
+                      </Badge>
+                    )}
                     {currentSelectedNode.status && (
-                      <Badge
-                        variant="outline"
-                        className={cn(
-                          'text-[10px] px-1.5',
-                          statusColors[currentSelectedNode.status],
-                        )}
-                      >
+                      <Badge variant="outline" className={cn('text-[10px] px-1.5', statusColors[currentSelectedNode.status])}>
                         {currentSelectedNode.status}
                       </Badge>
                     )}
@@ -748,9 +690,9 @@ export function NovelMap({ projectId, open, onClose }: NovelMapProps) {
                             onClick={() => setSelectedNode(connectedNode)}
                           >
                             {connectedNode.label}
-                            {e.label && (
-                              <span className="ml-1 opacity-60">({e.label})</span>
-                            )}
+                            <span className="ml-1 opacity-60">
+                              ({relationTypeLabels[e.type] || e.type})
+                            </span>
                           </Badge>
                         );
                       })}

@@ -110,6 +110,7 @@ export function EntityEditDialogs({ editType, editEntity, onClose, onEntityUpdat
             traits: charTraits.trim(),
             role: charRole,
             color: charColor,
+            source: "author",
           });
           toast.success(`Персонаж "${charName}" обновлён`);
           break;
@@ -118,6 +119,7 @@ export function EntityEditDialogs({ editType, editEntity, onClose, onEntityUpdat
           await locationsApi.update(editEntity.id, {
             name: locName.trim(),
             description: locDesc.trim(),
+            source: "author",
           });
           toast.success(`Локация "${locName}" обновлена`);
           break;
@@ -128,6 +130,7 @@ export function EntityEditDialogs({ editType, editEntity, onClose, onEntityUpdat
             description: plDesc.trim(),
             status: plStatus,
             color: plColor,
+            source: "author",
           });
           toast.success(`Сюжетная линия "${plName}" обновлена`);
           break;
@@ -137,6 +140,7 @@ export function EntityEditDialogs({ editType, editEntity, onClose, onEntityUpdat
             description: confDesc.trim(),
             type: confType,
             status: confStatus,
+            source: "author",
           });
           toast.success('Конфликт обновлён');
           break;

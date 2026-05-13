@@ -1,4 +1,4 @@
-import type { Project, Chapter, Character, Location, PlotLine, Conflict, AnalysisResult, EditorialMode, ExtractedData } from './types';
+import type { Project, Chapter, Character, Location, PlotLine, Conflict, AnalysisResult, EditorialMode, EditorialModeConfig, EntityRelation, ExtractedData } from './types';
 
 const API_BASE = '/api';
 
@@ -82,9 +82,25 @@ export const conflictsApi = {
     fetchAPI<void>(`/conflicts/${id}`, { method: 'DELETE' }),
 };
 
+// Editorial Modes
+export const editorialModesApi = {
+  list: (projectId: string) => fetchAPI<EditorialModeConfig[]>(`/projects/${projectId}/editorial-modes`),
+  create: (projectId: string, data: Partial<EditorialModeConfig>) =>
+    fetchAPI<EditorialModeConfig>(`/projects/${projectId}/editorial-modes`, { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: string, data: Partial<EditorialModeConfig>) =>
+    fetchAPI<EditorialModeConfig>(`/editorial-modes/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  delete: (id: string) =>
+    fetchAPI<void>(`/editorial-modes/${id}`, { method: 'DELETE' }),
+};
+
+// Entity Relations
+export const relationsApi = {
+  list: (projectId: string) => fetchAPI<EntityRelation[]>(`/projects/${projectId}/relations`),
+};
+
 // AI
 export const aiApi = {
-  analyze: (data: { projectId: string; chapterId?: string; mode: EditorialMode }) =>
+  analyze: (data: { projectId: string; chapterId?: string; mode: EditorialMode; systemPrompt?: string }) =>
     fetchAPI<AnalysisResult>('/ai/analyze', { method: 'POST', body: JSON.stringify(data) }),
   extract: (data: { projectId: string; chapterId: string }) =>
     fetchAPI<ExtractedData>('/ai/extract', { method: 'POST', body: JSON.stringify(data) }),

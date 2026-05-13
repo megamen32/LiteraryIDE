@@ -4,7 +4,8 @@ import ZAI from "z-ai-web-dev-sdk";
 
 const MAX_CONTENT_CHARS = 12000; // ~3000 tokens - safe limit for AI context
 
-const SYSTEM_PROMPTS: Record<string, string> = {
+// Built-in system prompts as fallback
+const BUILT_IN_PROMPTS: Record<string, string> = {
   beauty:
     "Ты — редактор, который находит красоту в тексте. Твоя задача — отметить самые яркие, сильные и красивые места в тексте. Что работает? Где автор нашёл точное слово, живой образ, неожиданный поворот? Будь щедр на похвалу, но честен. Отвечай на русском языке. Формат: нумерованный список с цитатами из текста и пояснениями.",
   conflict:
@@ -17,20 +18,22 @@ const SYSTEM_PROMPTS: Record<string, string> = {
     "Ты — Адвокат дьявола в редакционной коллегии. Тебе даны отзывы четырёх других редакторов: по красоте, конфликту, мотивации и ценности. Твоя задача — спорить с ними, находить где они ошибаются, где перегибают, и собрать итоговое взвешенное резюме. Ты не согласен ни с кем полностью. Отвечай на русском языке. Формат: сначала спор с каждым редактором, потом итоговый вердикт.",
 };
 
-const VALID_MODES = ["beauty", "conflict", "motivation", "value", "devil_advocate", "extraction"];
-
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { projectId, chapterId, mode } = body;
+    const { projectId, chapterId, mode, systemPrompt: overridePrompt } = body;
 
     if (!projectId) {
       return NextResponse.json({ error: "projectId is required" }, { status: 400 });
     }
 
-    if (!mode || !VALID_MODES.includes(mode)) {
+    if (!mode) {
+      return NextResponse.json({ error: "mode is required" }, { status: 400 });
+    }
+
+    if (mode === "extraction") {
       return NextResponse.json(
-        { error: `mode is required and must be one of: ${VALID_MODES.join(", ")}` },
+        { error: "Use /api/ai/extract for extraction mode" },
         { status: 400 }
       );
     }
@@ -40,43 +43,85 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
 
-    const zai = await ZAI.create();
+    // Resolve system prompt: override > DB lookup > built-in
+    let systemPrompt = overridePrompt || "";
 
-    let analysisContent = "";
+    if (!systemPrompt) {
+      // Try to find in DB (custom mode)
+      const dbMode = await db.editorialMode.findUnique({ where: { id: mode } });
+      if (dbMode) {
+        systemPrompt = dbMode.systemPrompt;
+      } else {
+        // Try built-in
+        systemPrompt = BUILT_IN_PROMPTS[mode] || "";
+      }
+    }
 
-    if (mode === "extraction") {
-      // Extraction mode handled by the /api/ai/extract endpoint
+    if (!systemPrompt) {
       return NextResponse.json(
-        { error: "Use /api/ai/extract for extraction mode" },
+        { error: `Неизвестный режим анализа: ${mode}` },
         { status: 400 }
       );
     }
 
-    if (mode === "devil_advocate") {
+    const zai = await ZAI.create();
+    let analysisContent = "";
+
+    // Check if this is a devil_advocate-style mode (synthesizes previous analyses)
+    const isDevilAdvocate = mode === "devil_advocate" ||
+      systemPrompt.includes("Адвокат дьявола") ||
+      systemPrompt.includes("спорить с ними");
+
+    if (isDevilAdvocate) {
       // Synthesize all previous analyses for this chapter/project
       const previousAnalyses = await db.analysisResult.findMany({
         where: {
           projectId,
           chapterId: chapterId || null,
-          mode: { in: ["beauty", "conflict", "motivation", "value"] },
+          mode: { not: "extraction" },
         },
         orderBy: { createdAt: "desc" },
+        take: 20,
       });
 
-      if (previousAnalyses.length === 0) {
+      // Filter to only non-devil-advocate analyses
+      const nonSynthesis = previousAnalyses.filter((a) => {
+        if (a.mode === "devil_advocate") return false;
+        // Check if it's a custom mode that's synthesis-like
+        if (a.mode !== "beauty" && a.mode !== "conflict" && a.mode !== "motivation" && a.mode !== "value") {
+          // For custom modes, check if it's not the same as current mode
+          if (a.mode === mode) return false;
+        }
+        return true;
+      });
+
+      if (nonSynthesis.length === 0) {
         return NextResponse.json(
-          { error: "Сначала запустите анализы Красота, Конфликт, Мотивация и Ценность" },
+          { error: "Сначала запустите анализы других редакторов" },
           { status: 400 }
         );
       }
 
-      const analysesSummary = previousAnalyses
-        .map((a) => `=== Анализ "${a.mode}" ===\n${a.content}`)
+      const analysesSummary = nonSynthesis
+        .map((a) => {
+          // Resolve mode name
+          let modeLabel = a.mode;
+          if (BUILT_IN_PROMPTS[a.mode]) {
+            const labels: Record<string, string> = {
+              beauty: "Красота",
+              conflict: "Конфликт",
+              motivation: "Мотивация",
+              value: "Ценность",
+            };
+            modeLabel = labels[a.mode] || a.mode;
+          }
+          return `=== Анализ "${modeLabel}" ===\n${a.content}`;
+        })
         .join("\n\n");
 
       const response = await zai.chat.completions.create({
         messages: [
-          { role: "assistant", content: SYSTEM_PROMPTS.devil_advocate },
+          { role: "assistant", content: systemPrompt },
           {
             role: "user",
             content: `Вот отзывы редакторов по тексту:\n\n${analysesSummary}`,
@@ -87,7 +132,7 @@ export async function POST(request: Request) {
 
       analysisContent = response.choices?.[0]?.message?.content || "";
     } else {
-      // beauty, conflict, motivation, value modes — analyze chapter text
+      // Regular analysis mode — analyze chapter text
       if (!chapterId) {
         return NextResponse.json(
           { error: "chapterId is required for this analysis mode" },
@@ -118,7 +163,7 @@ export async function POST(request: Request) {
 
       const response = await zai.chat.completions.create({
         messages: [
-          { role: "assistant", content: SYSTEM_PROMPTS[mode] },
+          { role: "assistant", content: systemPrompt },
           {
             role: "user",
             content: `Проанализируй следующий текст главы "${chapter.title}":\n\n${content}`,
@@ -151,7 +196,6 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error("Failed to run AI analysis:", error);
 
-    // Extract meaningful error message
     let errorMessage = "Ошибка AI-анализа. Попробуйте ещё раз.";
     if (error instanceof Error) {
       if (error.message.includes("1301") || error.message.includes("contentFilter")) {

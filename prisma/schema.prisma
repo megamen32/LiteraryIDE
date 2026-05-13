@@ -8,18 +8,20 @@ datasource db {
 }
 
 model Project {
-  id          String     @id @default(cuid())
-  title       String
-  description String     @default("")
-  genre       String     @default("")
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
-  chapters    Chapter[]
-  characters  Character[]
-  locations   Location[]
-  plotLines   PlotLine[]
-  conflicts   Conflict[]
-  analyses    AnalysisResult[]
+  id              String           @id @default(cuid())
+  title           String
+  description     String           @default("")
+  genre           String           @default("")
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  chapters        Chapter[]
+  characters      Character[]
+  locations       Location[]
+  plotLines       PlotLine[]
+  conflicts       Conflict[]
+  analyses        AnalysisResult[]
+  editorialModes  EditorialMode[]
+  entityRelations EntityRelation[]
 }
 
 model Chapter {
@@ -38,18 +40,19 @@ model Chapter {
 }
 
 model Character {
-  id                  String    @id @default(cuid())
+  id                  String   @id @default(cuid())
   projectId           String
   name                String
-  description         String    @default("")
-  motivation          String    @default("")
-  traits              String    @default("")
-  role                String    @default("") // protagonist, antagonist, supporting, minor
+  description         String   @default("")
+  motivation          String   @default("")
+  traits              String   @default("")
+  role                String   @default("") // protagonist, antagonist, supporting, minor
   firstAppearanceChId String?
-  color               String    @default("#f59e0b")
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
-  project             Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  color               String   @default("#f59e0b")
+  source              String   @default("ai") // "author" or "ai" — tracks if user edited
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  project             Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId])
 }
@@ -59,6 +62,7 @@ model Location {
   projectId   String
   name        String
   description String   @default("")
+  source      String   @default("ai") // "author" or "ai"
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -73,6 +77,7 @@ model PlotLine {
   description String   @default("")
   status      String   @default("active") // active, resolved, abandoned
   color       String   @default("#10b981")
+  source      String   @default("ai") // "author" or "ai"
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -98,6 +103,7 @@ model Conflict {
   type        String   @default("external") // internal, external, interpersonal
   status      String   @default("unresolved") // unresolved, resolved, abandoned
   chapterId   String?
+  source      String   @default("ai") // "author" or "ai"
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -109,11 +115,48 @@ model AnalysisResult {
   id        String   @id @default(cuid())
   projectId String
   chapterId String?
-  mode      String   // beauty, conflict, motivation, value, devil_advocate, extraction
+  mode      String   // beauty, conflict, motivation, value, devil_advocate, extraction, or custom mode id
   content   String
   createdAt DateTime @default(now())
   project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId])
   @@index([mode])
+}
+
+model EditorialMode {
+  id          String   @id @default(cuid())
+  projectId   String
+  name        String
+  icon        String   @default("Sparkles") // Lucide icon name
+  description String
+  systemPrompt String
+  color       String   @default("text-amber-600") // Tailwind text color class
+  bgClass     String   @default("bg-amber-500/10") // Tailwind bg class
+  isBuiltIn   Boolean  @default(false)
+  order       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+model EntityRelation {
+  id           String   @id @default(cuid())
+  projectId    String
+  fromType     String   // "character", "location", "plotline", "conflict"
+  fromId       String
+  toType       String
+  toId         String
+  relationType String   // "involved_in", "located_at", "part_of", "opposes", "allied_with", etc.
+  description  String   @default("") // LLM-generated description of the relationship
+  source       String   @default("ai") // "author" or "ai"
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  project      Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([fromType, fromId])
+  @@index([toType, toId])
 }
