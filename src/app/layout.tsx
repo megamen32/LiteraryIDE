@@ -19,7 +19,7 @@ export const metadata: Metadata = {
   keywords: ["Literary IDE", "писательство", "AI редактор", "карта романа", "персонажи", "конфликты"],
   authors: [{ name: "Literary IDE" }],
   icons: {
-    icon: "https://z-cdn.chatglm.cn/z-ai/static/logo.svg",
+    icon: "/favicon.svg",
   },
   openGraph: {
     title: "Literary IDE — Книга как проект",

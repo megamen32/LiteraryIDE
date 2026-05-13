@@ -202,8 +202,8 @@ export default function HomePage() {
           <ArrowLeft className="w-4 h-4" />
         </Button>
         <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded-md bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center">
-            <Pen className="w-3 h-3 text-white" />
+          <div className="w-6 h-6 rounded-md bg-[#0b1120] border border-cyan-400/20 flex items-center justify-center shadow-[0_0_14px_rgba(34,211,238,0.35)] overflow-hidden">
+            <svg viewBox="0 0 64 64" className="w-4 h-4"><defs><linearGradient id="writegrad1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor="#22d3ee" /><stop offset="50%" stopColor="#a78bfa" /><stop offset="100%" stopColor="#f472b6" /></linearGradient></defs><path d="M18 12h22l8 9v31a5 5 0 0 1-5 5H18a5 5 0 0 1-5-5V17a5 5 0 0 1 5-5z" fill="none" stroke="url(#writegrad1)" strokeWidth="3" opacity="0.8" /><path d="M40 13v9h9" fill="none" stroke="url(#writegrad1)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /><path d="M21 42c10-2 18-9 24-23 2 12-3 25-16 30" fill="none" stroke="url(#writegrad1)" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" /><path d="M28 50l-9 3 3-9" fill="url(#writegrad1)" /></svg>
           </div>
           <span className="text-sm font-semibold truncate max-w-[200px]">
             {project?.title || 'Загрузка...'}

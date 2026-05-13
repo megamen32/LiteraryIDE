@@ -116,9 +116,11 @@ function buildProjectContext(
 async function callLLM(
   zai: Awaited<ReturnType<typeof ZAI.create>>,
   systemPrompt: string,
-  userPrompt: string
+  userPrompt: string,
+  model: string = "qwen3.5:latest"
 ): Promise<string> {
   const response = await zai.chat.completions.create({
+    model,
     messages: [
       { role: "assistant", content: systemPrompt },
       { role: "user", content: userPrompt },

@@ -94,8 +94,8 @@ export function ProjectSelector() {
             transition={{ delay: 0.1 }}
             className="inline-flex items-center gap-3 mb-6"
           >
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
-              <Pen className="w-7 h-7 text-white" />
+            <div className="w-14 h-14 rounded-2xl bg-[#0b1120] border border-cyan-400/20 flex items-center justify-center shadow-[0_0_24px_rgba(34,211,238,0.35)] overflow-hidden">
+              <svg viewBox="0 0 64 64" className="w-10 h-10"><defs><linearGradient id="writegrad2" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor="#22d3ee" /><stop offset="50%" stopColor="#a78bfa" /><stop offset="100%" stopColor="#f472b6" /></linearGradient></defs><path d="M18 12h22l8 9v31a5 5 0 0 1-5 5H18a5 5 0 0 1-5-5V17a5 5 0 0 1 5-5z" fill="none" stroke="url(#writegrad2)" strokeWidth="3" opacity="0.8" /><path d="M40 13v9h9" fill="none" stroke="url(#writegrad2)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /><path d="M21 42c10-2 18-9 24-23 2 12-3 25-16 30" fill="none" stroke="url(#writegrad2)" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" /><path d="M28 50l-9 3 3-9" fill="url(#writegrad2)" /></svg>
             </div>
           </motion.div>
           <h1 className="text-4xl font-bold tracking-tight mb-3">
