@@ -87,3 +87,28 @@ export const aiApi = {
   extract: (data: { projectId: string; chapterId: string }) =>
     fetchAPI<ExtractedData>('/ai/extract', { method: 'POST', body: JSON.stringify(data) }),
 };
+
+// Import/Export
+export const importExportApi = {
+  importDocx: async (projectId: string, file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await fetch(`${API_BASE}/projects/${projectId}/import`, {
+      method: 'POST',
+      body: formData,
+    });
+    if (!res.ok) {
+      const error = await res.json().catch(() => ({ error: 'Unknown error' }));
+      throw new Error(error.error || `HTTP ${res.status}`);
+    }
+    return res.json();
+  },
+  exportDocx: (projectId: string) =>
+    fetch(`${API_BASE}/projects/${projectId}/export`).then(async (res) => {
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({ error: 'Unknown error' }));
+        throw new Error(error.error || `HTTP ${res.status}`);
+      }
+      return res;
+    }),
+};

@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useRef } from 'react';
 import { useAppStore } from '@/lib/store';
-import { projectsApi } from '@/lib/api';
+import { projectsApi, importExportApi } from '@/lib/api';
 import type { Project, SidebarView } from '@/lib/types';
 import { ProjectSelector } from '@/components/literary-ide/project-selector';
 import { Sidebar } from '@/components/literary-ide/sidebar';
@@ -21,8 +21,12 @@ import {
   Users,
   MapPin,
   Swords,
+  Download,
+  Upload,
+  Loader2,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { toast } from 'sonner';
 
 export default function HomePage() {
   const {
@@ -38,6 +42,9 @@ export default function HomePage() {
   const [entityDialogType, setEntityDialogType] = useState<SidebarView | null>(null);
   const [loadingProject, setLoadingProject] = useState(false);
   const [showMap, setShowMap] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const prevProjectIdRef = useRef<string | null>(null);
 
   const loadProject = useCallback(async (projectId: string) => {
@@ -68,6 +75,64 @@ export default function HomePage() {
     if (currentProjectId) loadProject(currentProjectId);
   };
 
+  const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !currentProjectId) return;
+
+    setImporting(true);
+    try {
+      const result = await importExportApi.importDocx(currentProjectId, file);
+      toast.success(result.message || 'Файл импортирован');
+      refreshSidebar();
+      // Select the first imported chapter
+      if (result.chapters?.[0]?.id) {
+        useAppStore.getState().setCurrentChapterId(result.chapters[0].id);
+      }
+    } catch (err) {
+      console.error('Import failed:', err);
+      toast.error(err instanceof Error ? err.message : 'Ошибка импорта');
+    } finally {
+      setImporting(false);
+      // Reset file input
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleExport = async () => {
+    if (!currentProjectId) return;
+
+    setExporting(true);
+    try {
+      const response = await importExportApi.exportDocx(currentProjectId);
+      const blob = await response.blob();
+
+      // Extract filename from Content-Disposition header
+      const disposition = response.headers.get('Content-Disposition');
+      let filename = 'export.docx';
+      if (disposition) {
+        const match = disposition.match(/filename\*=UTF-8''(.+)/);
+        if (match) filename = decodeURIComponent(match[1]);
+      }
+
+      // Download the file
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      toast.success('Проект экспортирован в .docx');
+    } catch (err) {
+      console.error('Export failed:', err);
+      toast.error(err instanceof Error ? err.message : 'Ошибка экспорта');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   // No project selected - show project selector
   if (!currentProjectId) {
     return <ProjectSelector />;
@@ -80,6 +145,15 @@ export default function HomePage() {
 
   return (
     <div className="h-screen flex flex-col bg-background overflow-hidden">
+      {/* Hidden file input for import */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".docx"
+        className="hidden"
+        onChange={handleImport}
+      />
+
       {/* Top Bar */}
       <header className="h-12 border-b border-border flex items-center px-4 gap-3 shrink-0 bg-card">
         <Button
@@ -114,6 +188,39 @@ export default function HomePage() {
 
         <div className="flex-1" />
         <div className="flex items-center gap-1.5">
+          {/* Import */}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1.5 text-xs"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={importing}
+          >
+            {importing ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Upload className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden sm:inline">Импорт</span>
+          </Button>
+
+          {/* Export */}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1.5 text-xs"
+            onClick={handleExport}
+            disabled={exporting}
+          >
+            {exporting ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden sm:inline">Экспорт</span>
+          </Button>
+
+          {/* Map */}
           <Button
             variant="outline"
             size="sm"
@@ -121,8 +228,9 @@ export default function HomePage() {
             onClick={() => setShowMap(true)}
           >
             <GitBranch className="w-3.5 h-3.5" />
-            Карта
+            <span className="hidden sm:inline">Карта</span>
           </Button>
+
           <Button
             variant="ghost"
             size="icon"
