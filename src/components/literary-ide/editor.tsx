@@ -1,0 +1,220 @@
+'use client';
+
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { useAppStore } from '@/lib/store';
+import { chaptersApi, aiApi } from '@/lib/api';
+import type { Chapter } from '@/lib/types';
+import { Loader2, Wand2, Save, FileText, Sparkles } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Badge } from '@/components/ui/badge';
+import { toast } from 'sonner';
+
+interface EditorProps {
+  projectId: string;
+  chapterId: string | null;
+  onChapterUpdate: () => void;
+}
+
+export function Editor({ projectId, chapterId, onChapterUpdate }: EditorProps) {
+  const [chapter, setChapter] = useState<Chapter | null>(null);
+  const [content, setContent] = useState('');
+  const [title, setTitle] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [extracting, setExtracting] = useState(false);
+  const saveTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const lastSavedContent = useRef('');
+  const lastSavedTitle = useRef('');
+  const { isExtracting, setIsExtracting } = useAppStore();
+
+  const loadChapter = useCallback(async () => {
+    if (!chapterId) {
+      setChapter(null);
+      setContent('');
+      setTitle('');
+      return;
+    }
+    setLoading(true);
+    try {
+      const data = await chaptersApi.get(chapterId);
+      setChapter(data);
+      setContent(data.content);
+      setTitle(data.title);
+      lastSavedContent.current = data.content;
+      lastSavedTitle.current = data.title;
+    } catch (err) {
+      console.error('Failed to load chapter:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [chapterId]);
+
+  useEffect(() => {
+    loadChapter();
+  }, [loadChapter]);
+
+  const saveChapter = useCallback(async (newContent: string, newTitle: string) => {
+    if (!chapterId) return;
+    if (newContent === lastSavedContent.current && newTitle === lastSavedTitle.current) return;
+
+    setSaving(true);
+    try {
+      const wordCount = newContent.trim().split(/\s+/).filter(Boolean).length;
+      const updated = await chaptersApi.update(chapterId, {
+        content: newContent,
+        title: newTitle,
+        wordCount,
+      });
+      lastSavedContent.current = newContent;
+      lastSavedTitle.current = newTitle;
+      setChapter(updated);
+      onChapterUpdate();
+    } catch (err) {
+      console.error('Failed to save chapter:', err);
+      toast.error('Ошибка сохранения');
+    } finally {
+      setSaving(false);
+    }
+  }, [chapterId, onChapterUpdate]);
+
+  const handleContentChange = (value: string) => {
+    setContent(value);
+    // Auto-save with debounce
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      saveChapter(value, title);
+    }, 1500);
+  };
+
+  const handleTitleChange = (value: string) => {
+    setTitle(value);
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      saveChapter(content, value);
+    }, 1500);
+  };
+
+  const handleExtract = async () => {
+    if (!chapterId || !content.trim()) {
+      toast.error('Сначала напишите текст главы');
+      return;
+    }
+    setExtracting(true);
+    setIsExtracting(true);
+    try {
+      // Save first
+      await saveChapter(content, title);
+      await aiApi.extract({ projectId, chapterId });
+      toast.success('Карта романа обновлена! Персонажи, локации, конфликты извлечены.');
+      onChapterUpdate();
+    } catch (err) {
+      console.error('Extraction failed:', err);
+      toast.error('Ошибка извлечения данных');
+    } finally {
+      setExtracting(false);
+      setIsExtracting(false);
+    }
+  };
+
+  const handleManualSave = () => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveChapter(content, title);
+    toast.success('Сохранено');
+  };
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, []);
+
+  if (!chapterId) {
+    return (
+      <div className="flex-1 flex items-center justify-center bg-background">
+        <div className="text-center">
+          <div className="w-16 h-16 rounded-2xl bg-muted flex items-center justify-center mx-auto mb-4">
+            <FileText className="w-8 h-8 text-muted-foreground/40" />
+          </div>
+          <p className="text-muted-foreground mb-1">Выберите главу для редактирования</p>
+          <p className="text-sm text-muted-foreground/60">Или создайте новую в боковой панели</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="flex-1 flex items-center justify-center bg-background">
+        <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  const wordCount = content.trim().split(/\s+/).filter(Boolean).length;
+  const charCount = content.length;
+
+  return (
+    <div className="flex-1 flex flex-col bg-background h-full">
+      {/* Editor Header */}
+      <div className="flex items-center gap-3 px-6 py-3 border-b border-border">
+        <input
+          type="text"
+          value={title}
+          onChange={(e) => handleTitleChange(e.target.value)}
+          className="flex-1 text-lg font-semibold bg-transparent border-none outline-none placeholder:text-muted-foreground/40"
+          placeholder="Название главы..."
+        />
+        <div className="flex items-center gap-2">
+          {saving && (
+            <span className="text-xs text-muted-foreground flex items-center gap-1">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              Сохранение...
+            </span>
+          )}
+          <Badge variant="outline" className="text-xs">
+            {wordCount} слов
+          </Badge>
+          <Badge variant="outline" className="text-xs">
+            {charCount} символов
+          </Badge>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="gap-1.5"
+            onClick={handleManualSave}
+          >
+            <Save className="w-3.5 h-3.5" />
+            Сохранить
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5 border-amber-500/30 text-amber-600 hover:bg-amber-500/10"
+            onClick={handleExtract}
+            disabled={extracting || isExtracting || !content.trim()}
+          >
+            {extracting ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            Извлечь карту
+          </Button>
+        </div>
+      </div>
+
+      {/* Editor Area */}
+      <div className="flex-1 overflow-hidden">
+        <Textarea
+          value={content}
+          onChange={(e) => handleContentChange(e.target.value)}
+          className="w-full h-full resize-none border-0 rounded-none focus-visible:ring-0 p-6 text-base leading-relaxed placeholder:text-muted-foreground/30 font-[inherit]"
+          placeholder="Начните писать здесь... Пусть слова текут, а AI позаботится об остальном."
+          style={{ minHeight: '100%' }}
+        />
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,119 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Project {
+  id          String     @id @default(cuid())
+  title       String
+  description String     @default("")
+  genre       String     @default("")
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  chapters    Chapter[]
+  characters  Character[]
+  locations   Location[]
+  plotLines   PlotLine[]
+  conflicts   Conflict[]
+  analyses    AnalysisResult[]
+}
+
+model Chapter {
+  id        String   @id @default(cuid())
+  projectId String
+  title     String
+  content   String   @default("")
+  order     Int      @default(0)
+  wordCount Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  scenes    Scene[]
+
+  @@index([projectId])
+}
+
+model Character {
+  id                  String    @id @default(cuid())
+  projectId           String
+  name                String
+  description         String    @default("")
+  motivation          String    @default("")
+  traits              String    @default("")
+  role                String    @default("") // protagonist, antagonist, supporting, minor
+  firstAppearanceChId String?
+  color               String    @default("#f59e0b")
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  project             Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+model Location {
+  id          String   @id @default(cuid())
+  projectId   String
+  name        String
+  description String   @default("")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+model PlotLine {
+  id          String   @id @default(cuid())
+  projectId   String
+  name        String
+  description String   @default("")
+  status      String   @default("active") // active, resolved, abandoned
+  color       String   @default("#10b981")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+model Scene {
+  id        String   @id @default(cuid())
+  chapterId String
+  title     String
+  summary   String   @default("")
+  order     Int      @default(0)
+  chapter   Chapter  @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+
+  @@index([chapterId])
+}
+
+model Conflict {
+  id          String   @id @default(cuid())
+  projectId   String
+  description String
+  type        String   @default("external") // internal, external, interpersonal
+  status      String   @default("unresolved") // unresolved, resolved, abandoned
+  chapterId   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+model AnalysisResult {
+  id        String   @id @default(cuid())
+  projectId String
+  chapterId String?
+  mode      String   // beauty, conflict, motivation, value, devil_advocate, extraction
+  content   String
+  createdAt DateTime @default(now())
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([mode])
+}

@@ -1,0 +1,89 @@
+import type { Project, Chapter, Character, Location, PlotLine, Conflict, AnalysisResult, EditorialMode, ExtractedData } from './types';
+
+const API_BASE = '/api';
+
+async function fetchAPI<T>(path: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  if (!res.ok) {
+    const error = await res.json().catch(() => ({ error: 'Unknown error' }));
+    throw new Error(error.error || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+// Projects
+export const projectsApi = {
+  list: () => fetchAPI<Project[]>('/projects'),
+  get: (id: string) => fetchAPI<Project>(`/projects/${id}`),
+  create: (data: { title: string; description?: string; genre?: string }) =>
+    fetchAPI<Project>('/projects', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: string, data: Partial<Project>) =>
+    fetchAPI<Project>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  delete: (id: string) =>
+    fetchAPI<void>(`/projects/${id}`, { method: 'DELETE' }),
+};
+
+// Chapters
+export const chaptersApi = {
+  list: (projectId: string) => fetchAPI<Chapter[]>(`/projects/${projectId}/chapters`),
+  get: (id: string) => fetchAPI<Chapter>(`/chapters/${id}`),
+  create: (projectId: string, data: { title: string; order?: number }) =>
+    fetchAPI<Chapter>(`/projects/${projectId}/chapters`, { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: string, data: Partial<Chapter>) =>
+    fetchAPI<Chapter>(`/chapters/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  delete: (id: string) =>
+    fetchAPI<void>(`/chapters/${id}`, { method: 'DELETE' }),
+};
+
+// Characters
+export const charactersApi = {
+  list: (projectId: string) => fetchAPI<Character[]>(`/projects/${projectId}/characters`),
+  create: (projectId: string, data: Partial<Character>) =>
+    fetchAPI<Character>(`/projects/${projectId}/characters`, { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: string, data: Partial<Character>) =>
+    fetchAPI<Character>(`/characters/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  delete: (id: string) =>
+    fetchAPI<void>(`/characters/${id}`, { method: 'DELETE' }),
+};
+
+// Locations
+export const locationsApi = {
+  list: (projectId: string) => fetchAPI<Location[]>(`/projects/${projectId}/locations`),
+  create: (projectId: string, data: Partial<Location>) =>
+    fetchAPI<Location>(`/projects/${projectId}/locations`, { method: 'POST', body: JSON.stringify(data) }),
+  delete: (id: string) =>
+    fetchAPI<void>(`/locations/${id}`, { method: 'DELETE' }),
+};
+
+// PlotLines
+export const plotLinesApi = {
+  list: (projectId: string) => fetchAPI<PlotLine[]>(`/projects/${projectId}/plotlines`),
+  create: (projectId: string, data: Partial<PlotLine>) =>
+    fetchAPI<PlotLine>(`/projects/${projectId}/plotlines`, { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: string, data: Partial<PlotLine>) =>
+    fetchAPI<PlotLine>(`/plotlines/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  delete: (id: string) =>
+    fetchAPI<void>(`/plotlines/${id}`, { method: 'DELETE' }),
+};
+
+// Conflicts
+export const conflictsApi = {
+  list: (projectId: string) => fetchAPI<Conflict[]>(`/projects/${projectId}/conflicts`),
+  create: (projectId: string, data: Partial<Conflict>) =>
+    fetchAPI<Conflict>(`/projects/${projectId}/conflicts`, { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: string, data: Partial<Conflict>) =>
+    fetchAPI<Conflict>(`/conflicts/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  delete: (id: string) =>
+    fetchAPI<void>(`/conflicts/${id}`, { method: 'DELETE' }),
+};
+
+// AI
+export const aiApi = {
+  analyze: (data: { projectId: string; chapterId?: string; mode: EditorialMode }) =>
+    fetchAPI<AnalysisResult>('/ai/analyze', { method: 'POST', body: JSON.stringify(data) }),
+  extract: (data: { projectId: string; chapterId: string }) =>
+    fetchAPI<ExtractedData>('/ai/extract', { method: 'POST', body: JSON.stringify(data) }),
+};
