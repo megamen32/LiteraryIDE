@@ -101,7 +101,8 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
       setHistory((prev) => [result, ...prev.slice(0, 19)]);
     } catch (err) {
       console.error('Analysis failed:', err);
-      toast.error('Ошибка анализа');
+      const message = err instanceof Error ? err.message : 'Ошибка анализа';
+      toast.error(message);
     } finally {
       setIsAnalyzing(false);
     }
@@ -120,7 +121,8 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
       setHistory((prev) => [result, ...prev.slice(0, 19)]);
     } catch (err) {
       console.error('Devil advocate failed:', err);
-      toast.error('Ошибка анализа');
+      const message = err instanceof Error ? err.message : 'Ошибка анализа';
+      toast.error(message);
     } finally {
       setIsAnalyzing(false);
     }

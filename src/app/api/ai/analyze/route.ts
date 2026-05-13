@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import ZAI from "z-ai-web-dev-sdk";
 
+const MAX_CONTENT_CHARS = 12000; // ~3000 tokens - safe limit for AI context
+
 const SYSTEM_PROMPTS: Record<string, string> = {
   beauty:
     "Ты — редактор, который находит красоту в тексте. Твоя задача — отметить самые яркие, сильные и красивые места в тексте. Что работает? Где автор нашёл точное слово, живой образ, неожиданный поворот? Будь щедр на похвалу, но честен. Отвечай на русском языке. Формат: нумерованный список с цитатами из текста и пояснениями.",
@@ -63,7 +65,7 @@ export async function POST(request: Request) {
 
       if (previousAnalyses.length === 0) {
         return NextResponse.json(
-          { error: "No previous analyses found. Run beauty, conflict, motivation, and value analyses first." },
+          { error: "Сначала запустите анализы Красота, Конфликт, Мотивация и Ценность" },
           { status: 400 }
         );
       }
@@ -103,9 +105,15 @@ export async function POST(request: Request) {
 
       if (!chapter.content || chapter.content.trim() === "") {
         return NextResponse.json(
-          { error: "Chapter has no content to analyze" },
+          { error: "Глава пуста — напишите текст перед анализом" },
           { status: 400 }
         );
+      }
+
+      // Truncate content to avoid exceeding AI context window
+      let content = chapter.content;
+      if (content.length > MAX_CONTENT_CHARS) {
+        content = content.slice(0, MAX_CONTENT_CHARS) + "\n\n[... текст обрезан для анализа ...]";
       }
 
       const response = await zai.chat.completions.create({
@@ -113,13 +121,20 @@ export async function POST(request: Request) {
           { role: "assistant", content: SYSTEM_PROMPTS[mode] },
           {
             role: "user",
-            content: `Проанализируй следующий текст главы "${chapter.title}":\n\n${chapter.content}`,
+            content: `Проанализируй следующий текст главы "${chapter.title}":\n\n${content}`,
           },
         ],
         thinking: { type: "disabled" },
       });
 
       analysisContent = response.choices?.[0]?.message?.content || "";
+    }
+
+    if (!analysisContent.trim()) {
+      return NextResponse.json(
+        { error: "AI вернул пустой ответ. Попробуйте ещё раз." },
+        { status: 502 }
+      );
     }
 
     // Save the analysis result
@@ -135,6 +150,19 @@ export async function POST(request: Request) {
     return NextResponse.json(analysisResult, { status: 201 });
   } catch (error) {
     console.error("Failed to run AI analysis:", error);
-    return NextResponse.json({ error: "Failed to run AI analysis" }, { status: 500 });
+
+    // Extract meaningful error message
+    let errorMessage = "Ошибка AI-анализа. Попробуйте ещё раз.";
+    if (error instanceof Error) {
+      if (error.message.includes("1301") || error.message.includes("contentFilter")) {
+        errorMessage = "Текст слишком длинный для AI-анализа. Попробуйте главу поменьше или разбейте на части.";
+      } else if (error.message.includes("400")) {
+        errorMessage = "AI не смог обработать запрос. Возможно, текст слишком длинный.";
+      } else if (error.message.includes("timeout") || error.message.includes("ETIMEDOUT")) {
+        errorMessage = "AI-сервис не отвечает. Попробуйте позже.";
+      }
+    }
+
+    return NextResponse.json({ error: errorMessage }, { status: 500 });
   }
 }

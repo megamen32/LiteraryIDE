@@ -105,12 +105,16 @@ export function Editor({ projectId, chapterId, onChapterUpdate }: EditorProps) {
     try {
       // Save first
       await saveChapter(content, title);
-      await aiApi.extract({ projectId, chapterId });
-      toast.success('Карта романа обновлена! Персонажи, локации, конфликты извлечены.');
+      const result = await aiApi.extract({ projectId, chapterId });
+      const msg = result.truncated
+        ? 'Карта обновлена! Текст был слишком длинный — проанализирована первая часть.'
+        : 'Карта романа обновлена! Персонажи, локации, конфликты извлечены.';
+      toast.success(msg);
       onChapterUpdate();
     } catch (err) {
       console.error('Extraction failed:', err);
-      toast.error('Ошибка извлечения данных');
+      const message = err instanceof Error ? err.message : 'Ошибка извлечения данных';
+      toast.error(message);
     } finally {
       setExtracting(false);
       setIsExtracting(false);

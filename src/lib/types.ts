@@ -111,6 +111,7 @@ export interface ExtractedData {
     type: string;
     status: string;
   }>;
+  truncated?: boolean;
 }
 
 export type SidebarView = 'chapters' | 'characters' | 'locations' | 'plotlines' | 'conflicts';

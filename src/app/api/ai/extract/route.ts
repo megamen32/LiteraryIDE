@@ -2,30 +2,32 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import ZAI from "z-ai-web-dev-sdk";
 
+const MAX_CONTENT_CHARS = 12000; // ~3000 tokens - safe limit for AI context
+
 const EXTRACTION_SYSTEM_PROMPT =
-  "Ты — литературный аналитик. Прочитай текст и извлеки структурированную информацию в формате JSON. Найди: 1) Персонажей (имя, описание, мотивация, черты характера, роль) 2) Локации (название, описание) 3) Сюжетные линии (название, описание, статус) 4) Конфликты (описание, тип: internal/external/interpersonal, статус: resolved/unresolved). Отвечай ТОЛЬКО валидным JSON: {\"characters\": [...], \"locations\": [...], \"plotLines\": [...], \"conflicts\": [...]}";
+  "Ты — литературный аналитик. Прочитай текст и извлеки структурированную информацию в формате JSON. Найди: 1) Персонажей (имя, описание, мотивация, черты характера как строка через запятую, роль: protagonist/antagonist/supporting/minor) 2) Локации (название, описание) 3) Сюжетные линии (название, описание, статус: active/resolved/abandoned) 4) Конфликты (описание, тип: internal/external/interpersonal, статус: resolved/unresolved). Все строковые поля должны быть строками, а не массивами. Отвечай ТОЛЬКО валидным JSON: {\"characters\": [...], \"locations\": [...], \"plotLines\": [...], \"conflicts\": [...]}";
 
 interface ExtractedCharacter {
   name: string;
-  description?: string;
-  motivation?: string;
-  traits?: string;
+  description?: string | string[];
+  motivation?: string | string[];
+  traits?: string | string[];
   role?: string;
 }
 
 interface ExtractedLocation {
   name: string;
-  description?: string;
+  description?: string | string[];
 }
 
 interface ExtractedPlotLine {
   name: string;
-  description?: string;
+  description?: string | string[];
   status?: string;
 }
 
 interface ExtractedConflict {
-  description: string;
+  description: string | string[];
   type?: string;
   status?: string;
 }
@@ -35,6 +37,14 @@ interface ExtractionResult {
   locations?: ExtractedLocation[];
   plotLines?: ExtractedPlotLine[];
   conflicts?: ExtractedConflict[];
+}
+
+/** Safely convert any value to a trimmed string */
+function toStr(val: unknown): string {
+  if (val == null) return "";
+  if (typeof val === "string") return val.trim();
+  if (Array.isArray(val)) return val.map((v) => (typeof v === "string" ? v.trim() : String(v))).join(", ");
+  return String(val).trim();
 }
 
 function parseExtractionResponse(text: string): ExtractionResult {
@@ -89,9 +99,16 @@ export async function POST(request: Request) {
 
     if (!chapter.content || chapter.content.trim() === "") {
       return NextResponse.json(
-        { error: "Chapter has no content to extract from" },
+        { error: "Глава пуста — напишите текст перед извлечением" },
         { status: 400 }
       );
+    }
+
+    // Truncate content to avoid exceeding AI context window
+    let content = chapter.content;
+    const wasTruncated = content.length > MAX_CONTENT_CHARS;
+    if (wasTruncated) {
+      content = content.slice(0, MAX_CONTENT_CHARS) + "\n\n[... текст обрезан для анализа ...]";
     }
 
     const zai = await ZAI.create();
@@ -101,13 +118,21 @@ export async function POST(request: Request) {
         { role: "assistant", content: EXTRACTION_SYSTEM_PROMPT },
         {
           role: "user",
-          content: `Проанализируй следующий текст главы "${chapter.title}" и извлеки структурированную информацию:\n\n${chapter.content}`,
+          content: `Проанализируй следующий текст главы "${chapter.title}" и извлеки структурированную информацию:\n\n${content}`,
         },
       ],
       thinking: { type: "disabled" },
     });
 
     const responseText = response.choices?.[0]?.message?.content || "";
+
+    if (!responseText.trim()) {
+      return NextResponse.json(
+        { error: "AI вернул пустой ответ. Попробуйте ещё раз." },
+        { status: 502 }
+      );
+    }
+
     const extracted = parseExtractionResponse(responseText);
 
     // Create records in the database for each extracted entity
@@ -119,23 +144,23 @@ export async function POST(request: Request) {
     // Create characters
     if (extracted.characters && Array.isArray(extracted.characters)) {
       for (const char of extracted.characters) {
-        if (char.name && char.name.trim()) {
-          try {
-            const character = await db.character.create({
-              data: {
-                name: char.name.trim(),
-                description: char.description?.trim() || "",
-                motivation: char.motivation?.trim() || "",
-                traits: char.traits?.trim() || "",
-                role: char.role?.trim() || "",
-                firstAppearanceChId: chapterId,
-                projectId,
-              },
-            });
-            createdCharacters.push(character);
-          } catch (err) {
-            console.error("Failed to create extracted character:", err);
-          }
+        const name = toStr(char.name);
+        if (!name) continue;
+        try {
+          const character = await db.character.create({
+            data: {
+              name,
+              description: toStr(char.description),
+              motivation: toStr(char.motivation),
+              traits: toStr(char.traits),
+              role: toStr(char.role),
+              firstAppearanceChId: chapterId,
+              projectId,
+            },
+          });
+          createdCharacters.push(character);
+        } catch (err) {
+          console.error("Failed to create extracted character:", err);
         }
       }
     }
@@ -143,19 +168,19 @@ export async function POST(request: Request) {
     // Create locations
     if (extracted.locations && Array.isArray(extracted.locations)) {
       for (const loc of extracted.locations) {
-        if (loc.name && loc.name.trim()) {
-          try {
-            const location = await db.location.create({
-              data: {
-                name: loc.name.trim(),
-                description: loc.description?.trim() || "",
-                projectId,
-              },
-            });
-            createdLocations.push(location);
-          } catch (err) {
-            console.error("Failed to create extracted location:", err);
-          }
+        const name = toStr(loc.name);
+        if (!name) continue;
+        try {
+          const location = await db.location.create({
+            data: {
+              name,
+              description: toStr(loc.description),
+              projectId,
+            },
+          });
+          createdLocations.push(location);
+        } catch (err) {
+          console.error("Failed to create extracted location:", err);
         }
       }
     }
@@ -163,20 +188,20 @@ export async function POST(request: Request) {
     // Create plot lines
     if (extracted.plotLines && Array.isArray(extracted.plotLines)) {
       for (const pl of extracted.plotLines) {
-        if (pl.name && pl.name.trim()) {
-          try {
-            const plotLine = await db.plotLine.create({
-              data: {
-                name: pl.name.trim(),
-                description: pl.description?.trim() || "",
-                status: pl.status || "active",
-                projectId,
-              },
-            });
-            createdPlotLines.push(plotLine);
-          } catch (err) {
-            console.error("Failed to create extracted plot line:", err);
-          }
+        const name = toStr(pl.name);
+        if (!name) continue;
+        try {
+          const plotLine = await db.plotLine.create({
+            data: {
+              name,
+              description: toStr(pl.description),
+              status: toStr(pl.status) || "active",
+              projectId,
+            },
+          });
+          createdPlotLines.push(plotLine);
+        } catch (err) {
+          console.error("Failed to create extracted plot line:", err);
         }
       }
     }
@@ -184,21 +209,21 @@ export async function POST(request: Request) {
     // Create conflicts
     if (extracted.conflicts && Array.isArray(extracted.conflicts)) {
       for (const conf of extracted.conflicts) {
-        if (conf.description && conf.description.trim()) {
-          try {
-            const conflict = await db.conflict.create({
-              data: {
-                description: conf.description.trim(),
-                type: conf.type || "external",
-                status: conf.status || "unresolved",
-                chapterId,
-                projectId,
-              },
-            });
-            createdConflicts.push(conflict);
-          } catch (err) {
-            console.error("Failed to create extracted conflict:", err);
-          }
+        const description = toStr(conf.description);
+        if (!description) continue;
+        try {
+          const conflict = await db.conflict.create({
+            data: {
+              description,
+              type: toStr(conf.type) || "external",
+              status: toStr(conf.status) || "unresolved",
+              chapterId,
+              projectId,
+            },
+          });
+          createdConflicts.push(conflict);
+        } catch (err) {
+          console.error("Failed to create extracted conflict:", err);
         }
       }
     }
@@ -218,9 +243,23 @@ export async function POST(request: Request) {
       locations: createdLocations,
       plotLines: createdPlotLines,
       conflicts: createdConflicts,
+      truncated: wasTruncated,
     }, { status: 201 });
   } catch (error) {
     console.error("Failed to run AI extraction:", error);
-    return NextResponse.json({ error: "Failed to run AI extraction" }, { status: 500 });
+
+    // Extract meaningful error message
+    let errorMessage = "Ошибка AI-извлечения. Попробуйте ещё раз.";
+    if (error instanceof Error) {
+      if (error.message.includes("1301") || error.message.includes("contentFilter")) {
+        errorMessage = "Текст слишком длинный для AI-анализа. Попробуйте главу поменьше или разбейте на части.";
+      } else if (error.message.includes("400")) {
+        errorMessage = "AI не смог обработать запрос. Возможно, текст слишком длинный.";
+      } else if (error.message.includes("timeout") || error.message.includes("ETIMEDOUT")) {
+        errorMessage = "AI-сервис не отвечает. Попробуйте позже.";
+      }
+    }
+
+    return NextResponse.json({ error: errorMessage }, { status: 500 });
   }
 }
