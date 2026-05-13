@@ -162,7 +162,13 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
   }
 
   return (
-    <div className="w-96 border-l border-border bg-card flex flex-col h-full">
+    <div className="w-80 lg:w-96 border-l border-border bg-card flex flex-col h-full shrink-0
+      max-lg:absolute max-lg:right-0 max-lg:top-0 max-lg:bottom-0 max-lg:z-30 max-lg:shadow-2xl max-lg:border-l max-lg:border-border">
+      {/* Backdrop for mobile overlay */}
+      <div
+        className="hidden max-lg:block fixed inset-0 bg-black/40 z-[-1]"
+        onClick={() => setRightPanelOpen(false)}
+      />
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-border">
         <div className="flex items-center gap-2">

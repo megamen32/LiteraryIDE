@@ -182,7 +182,13 @@ export function Sidebar({ projectId, onAddEntity, onEditEntity }: SidebarProps) 
   }
 
   return (
-    <div className="w-72 border-r border-border bg-card flex flex-col h-full">
+    <div className="w-64 md:w-72 border-r border-border bg-card flex flex-col h-full shrink-0
+      max-md:absolute max-md:left-0 max-md:top-0 max-md:bottom-0 max-md:z-30 max-md:shadow-2xl">
+      {/* Backdrop for mobile overlay */}
+      <div
+        className="hidden max-md:block fixed inset-0 bg-black/40 z-[-1]"
+        onClick={() => setSidebarOpen(false)}
+      />
       {/* View Tabs */}
       <div className="flex items-center border-b border-border px-2 py-1.5">
         <div className="flex gap-0.5 flex-1 overflow-x-auto">

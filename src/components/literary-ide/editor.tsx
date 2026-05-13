@@ -163,42 +163,42 @@ export function Editor({ projectId, chapterId, onChapterUpdate }: EditorProps) {
   const charCount = content.length;
 
   return (
-    <div className="flex-1 flex flex-col bg-background h-full">
+    <div className="flex-1 flex flex-col bg-background h-full min-w-0">
       {/* Editor Header */}
-      <div className="flex items-center gap-3 px-6 py-3 border-b border-border">
+      <div className="flex items-center gap-3 px-4 md:px-6 py-3 border-b border-border flex-wrap">
         <input
           type="text"
           value={title}
           onChange={(e) => handleTitleChange(e.target.value)}
-          className="flex-1 text-lg font-semibold bg-transparent border-none outline-none placeholder:text-muted-foreground/40"
+          className="flex-1 min-w-0 text-lg font-semibold bg-transparent border-none outline-none placeholder:text-muted-foreground/40"
           placeholder="Название главы..."
         />
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
           {saving && (
             <span className="text-xs text-muted-foreground flex items-center gap-1">
               <Loader2 className="w-3 h-3 animate-spin" />
-              Сохранение...
+              <span className="hidden sm:inline">Сохранение...</span>
             </span>
           )}
-          <Badge variant="outline" className="text-xs">
+          <Badge variant="outline" className="text-xs hidden sm:inline-flex">
             {wordCount} слов
           </Badge>
-          <Badge variant="outline" className="text-xs">
-            {charCount} символов
+          <Badge variant="outline" className="text-xs hidden md:inline-flex">
+            {charCount} симв.
           </Badge>
           <Button
             variant="ghost"
             size="sm"
-            className="gap-1.5"
+            className="gap-1 h-7 px-2"
             onClick={handleManualSave}
           >
             <Save className="w-3.5 h-3.5" />
-            Сохранить
+            <span className="hidden sm:inline">Сохранить</span>
           </Button>
           <Button
             variant="outline"
             size="sm"
-            className="gap-1.5 border-amber-500/30 text-amber-600 hover:bg-amber-500/10"
+            className="gap-1.5 border-amber-500/30 text-amber-600 hover:bg-amber-500/10 h-7 px-2"
             onClick={handleExtract}
             disabled={extracting || isExtracting || !content.trim()}
           >
@@ -207,7 +207,7 @@ export function Editor({ projectId, chapterId, onChapterUpdate }: EditorProps) {
             ) : (
               <Sparkles className="w-3.5 h-3.5" />
             )}
-            Извлечь карту
+            <span className="hidden sm:inline">Извлечь</span>
           </Button>
         </div>
       </div>

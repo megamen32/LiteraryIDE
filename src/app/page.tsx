@@ -250,7 +250,7 @@ export default function HomePage() {
       </header>
 
       {/* Main Content - 3 Panel Layout */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex overflow-hidden relative">
         {/* Left Sidebar */}
         <Sidebar
           key={sidebarKey}
