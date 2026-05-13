@@ -2,8 +2,8 @@
 
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useAppStore } from '@/lib/store';
-import { aiApi, editorialModesApi, critiquesApi } from '@/lib/api';
-import type { EditorialModeConfig, CouncilResult, Critique } from '@/lib/types';
+import { aiApi, editorialModesApi, critiquesApi, councilAgentsApi } from '@/lib/api';
+import type { EditorialModeConfig, CouncilResult, Critique, CouncilAgent } from '@/lib/types';
 import {
   Loader2,
   PanelRightClose,
@@ -15,11 +15,6 @@ import {
   Settings2,
   X,
   Users,
-  Pen,
-  Swords,
-  Heart,
-  Theater,
-  Brain,
   CheckCircle2,
   XCircle,
   Clock,
@@ -72,15 +67,14 @@ const COLOR_OPTIONS = [
   { label: 'Розовый', color: 'text-pink-600', bg: 'bg-pink-500/10' },
   { label: 'Синий', color: 'text-blue-600', bg: 'bg-blue-500/10' },
   { label: 'Зелёный', color: 'text-emerald-600', bg: 'bg-emerald-500/10' },
+  { label: 'Небесный', color: 'text-sky-600', bg: 'bg-sky-500/10' },
 ];
 
-// Council agents config
-const COUNCIL_AGENTS = [
-  { id: 'writer', name: 'Писатель', icon: 'Pen', color: 'text-emerald-600', bg: 'bg-emerald-500/10' },
-  { id: 'critic', name: 'Критик', icon: 'Swords', color: 'text-red-600', bg: 'bg-red-500/10' },
-  { id: 'fan', name: 'Фанат', icon: 'Heart', color: 'text-pink-600', bg: 'bg-pink-500/10' },
-  { id: 'dramatist', name: 'Драматург', icon: 'Theater', color: 'text-violet-600', bg: 'bg-violet-500/10' },
-  { id: 'psychologist', name: 'Психолог', icon: 'Brain', color: 'text-sky-600', bg: 'bg-sky-500/10' },
+const MODEL_OPTIONS = [
+  { value: 'default', label: 'По умолчанию' },
+  { value: 'creative', label: 'Креативный' },
+  { value: 'precise', label: 'Точный' },
+  { value: 'fast', label: 'Быстрый' },
 ];
 
 const COUNCIL_STAGES = [
@@ -131,7 +125,7 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
   const [analysis, setAnalysis] = useState<{ content: string; createdAt: string; mode: string } | null>(null);
   const [history, setHistory] = useState<Array<{ content: string; createdAt: string; mode: string }>>([]);
 
-  // Edit/Create dialog state
+  // Edit/Create dialog state for editorial modes
   const [editingMode, setEditingMode] = useState<EditorialModeConfig | null>(null);
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [editForm, setEditForm] = useState({
@@ -144,9 +138,13 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
   });
   const [saving, setSaving] = useState(false);
 
+  // Council agent state (loaded from DB)
+  const [agents, setAgents] = useState<CouncilAgent[]>([]);
+  const [agentsLoading, setAgentsLoading] = useState(true);
+
   // Council state
   const [showCouncilDialog, setShowCouncilDialog] = useState(false);
-  const [councilAgents, setCouncilAgents] = useState<string[]>(['writer', 'critic', 'fan']);
+  const [councilAgentIds, setCouncilAgentIds] = useState<string[]>([]);
   const [councilRounds, setCouncilRounds] = useState(2);
   const [councilRunning, setCouncilRunning] = useState(false);
   const [councilStage, setCouncilStage] = useState(0);
@@ -155,13 +153,25 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
   const [councilTab, setCouncilTab] = useState('debate');
   const stageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Agent edit/create dialog state
+  const [showAgentDialog, setShowAgentDialog] = useState(false);
+  const [editingAgent, setEditingAgent] = useState<CouncilAgent | null>(null);
+  const [agentForm, setAgentForm] = useState({
+    name: '',
+    icon: 'Sparkles',
+    systemPrompt: '',
+    color: 'text-amber-600',
+    bgClass: 'bg-amber-500/10',
+    model: 'default',
+  });
+  const [agentSaving, setAgentSaving] = useState(false);
+
   // Load editorial modes from DB
   const loadModes = useCallback(async () => {
     setModesLoading(true);
     try {
       const data = await editorialModesApi.list(projectId);
       setModes(data);
-      // Set active mode to first if not set
       if (data.length > 0 && !activeEditorialMode) {
         setActiveEditorialMode(data[0].id);
       } else if (activeEditorialMode && !data.find((m) => m.id === activeEditorialMode)) {
@@ -174,9 +184,30 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
     }
   }, [projectId, activeEditorialMode, setActiveEditorialMode]);
 
+  // Load council agents from DB
+  const loadAgents = useCallback(async () => {
+    setAgentsLoading(true);
+    try {
+      const data = await councilAgentsApi.list(projectId);
+      setAgents(data);
+      // Set default selected agents (first 3) if none selected yet
+      if (councilAgentIds.length === 0 && data.length > 0) {
+        setCouncilAgentIds(data.slice(0, 3).map((a) => a.id));
+      }
+    } catch (err) {
+      console.error('Failed to load council agents:', err);
+    } finally {
+      setAgentsLoading(false);
+    }
+  }, [projectId, councilAgentIds.length]);
+
   useEffect(() => {
     loadModes();
   }, [loadModes]);
+
+  useEffect(() => {
+    loadAgents();
+  }, [projectId]);
 
   const activeMode = modes.find((m) => m.id === activeEditorialMode) || modes[0];
 
@@ -205,13 +236,13 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
     }
   }, [chapterId, projectId, setActiveEditorialMode, setIsAnalyzing]);
 
-  // Council launch
+  // Council launch — now passes agent IDs to the backend
   const launchCouncil = useCallback(async () => {
     if (!chapterId) {
       toast.error('Сначала выберите главу для анализа');
       return;
     }
-    if (councilAgents.length < 2) {
+    if (councilAgentIds.length < 2) {
       toast.error('Выберите минимум 2 агента для совета');
       return;
     }
@@ -223,7 +254,6 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
     setCouncilTab('debate');
     setIsAnalyzing(true);
 
-    // Simulate progress stages
     const advanceStage = (stage: number) => {
       if (stage < COUNCIL_STAGES.length - 1) {
         stageTimerRef.current = setTimeout(() => {
@@ -238,13 +268,12 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
       const result = await aiApi.councilAnalysis({
         projectId,
         chapterId,
-        agents: councilAgents,
+        agents: councilAgentIds,
         rounds: councilRounds,
       });
       setCouncilResult(result);
       setCouncilStage(2);
 
-      // Load saved critiques from DB
       try {
         const dbCritiques = await critiquesApi.list(projectId, chapterId);
         setCouncilCritiques(dbCritiques);
@@ -262,7 +291,7 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
       setCouncilRunning(false);
       setIsAnalyzing(false);
     }
-  }, [chapterId, projectId, councilAgents, councilRounds, setIsAnalyzing]);
+  }, [chapterId, projectId, councilAgentIds, councilRounds, setIsAnalyzing]);
 
   // Cleanup timer on unmount
   useEffect(() => {
@@ -273,7 +302,7 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
 
   // Toggle agent selection
   const toggleAgent = (agentId: string) => {
-    setCouncilAgents((prev) =>
+    setCouncilAgentIds((prev) =>
       prev.includes(agentId) ? prev.filter((a) => a !== agentId) : [...prev, agentId]
     );
   };
@@ -292,6 +321,8 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
       toast.error('Не удалось обновить замечание');
     }
   };
+
+  // ---------- Editorial mode CRUD ----------
 
   const handleCreateMode = async () => {
     if (!editForm.name.trim() || !editForm.systemPrompt.trim()) {
@@ -387,12 +418,123 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
     setShowCreateDialog(true);
   };
 
+  // ---------- Council agent CRUD ----------
+
+  const handleCreateAgent = async () => {
+    if (!agentForm.name.trim() || !agentForm.systemPrompt.trim()) {
+      toast.error('Название и системный промт обязательны');
+      return;
+    }
+    setAgentSaving(true);
+    try {
+      await councilAgentsApi.create(projectId, {
+        name: agentForm.name.trim(),
+        icon: agentForm.icon,
+        systemPrompt: agentForm.systemPrompt.trim(),
+        color: agentForm.color,
+        bgClass: agentForm.bgClass,
+        model: agentForm.model,
+      });
+      toast.success(`Агент "${agentForm.name}" создан`);
+      setShowAgentDialog(false);
+      resetAgentForm();
+      loadAgents();
+    } catch (err) {
+      console.error('Failed to create agent:', err);
+      toast.error('Ошибка создания агента');
+    } finally {
+      setAgentSaving(false);
+    }
+  };
+
+  const handleUpdateAgent = async () => {
+    if (!editingAgent || !agentForm.name.trim() || !agentForm.systemPrompt.trim()) return;
+    setAgentSaving(true);
+    try {
+      await councilAgentsApi.update(editingAgent.id, {
+        name: agentForm.name.trim(),
+        icon: agentForm.icon,
+        systemPrompt: agentForm.systemPrompt.trim(),
+        color: agentForm.color,
+        bgClass: agentForm.bgClass,
+        model: agentForm.model,
+      });
+      toast.success(`Агент "${agentForm.name}" обновлён`);
+      setEditingAgent(null);
+      resetAgentForm();
+      setShowAgentDialog(false);
+      loadAgents();
+    } catch (err) {
+      console.error('Failed to update agent:', err);
+      toast.error('Ошибка обновления агента');
+    } finally {
+      setAgentSaving(false);
+    }
+  };
+
+  const handleDeleteAgent = async (agent: CouncilAgent) => {
+    if (agent.isBuiltIn) {
+      toast.error('Нельзя удалить встроенного агента');
+      return;
+    }
+    try {
+      await councilAgentsApi.delete(agent.id);
+      toast.success(`Агент "${agent.name}" удалён`);
+      // Remove from selection if selected
+      setCouncilAgentIds((prev) => prev.filter((id) => id !== agent.id));
+      loadAgents();
+    } catch (err) {
+      console.error('Failed to delete agent:', err);
+      toast.error('Ошибка удаления агента');
+    }
+  };
+
+  const resetAgentForm = () => {
+    setAgentForm({
+      name: '',
+      icon: 'Sparkles',
+      systemPrompt: '',
+      color: 'text-amber-600',
+      bgClass: 'bg-amber-500/10',
+      model: 'default',
+    });
+  };
+
+  const openEditAgentDialog = (agent: CouncilAgent) => {
+    setEditingAgent(agent);
+    setAgentForm({
+      name: agent.name,
+      icon: agent.icon,
+      systemPrompt: agent.systemPrompt,
+      color: agent.color,
+      bgClass: agent.bgClass,
+      model: agent.model,
+    });
+    setShowAgentDialog(true);
+  };
+
+  const openCreateAgentDialog = () => {
+    setEditingAgent(null);
+    resetAgentForm();
+    setShowAgentDialog(true);
+  };
+
   // Clear council results when chapter changes
   useEffect(() => {
     setCouncilResult(null);
     setCouncilCritiques([]);
     setCouncilRunning(false);
   }, [chapterId]);
+
+  // Helper: find agent config for a debate role
+  const findAgentForRole = (role: string): CouncilAgent | undefined => {
+    // First try by ID
+    let found = agents.find((a) => a.id === role);
+    if (found) return found;
+    // Then try by name
+    found = agents.find((a) => a.name === role);
+    return found;
+  };
 
   if (!rightPanelOpen) {
     return (
@@ -578,11 +720,11 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
               </div>
               {/* Agent avatars */}
               <div className="flex items-center gap-1.5 mt-3 pt-2 border-t border-violet-500/20">
-                {councilAgents.map((agentId) => {
-                  const agent = COUNCIL_AGENTS.find((a) => a.id === agentId);
+                {councilAgentIds.map((agentId) => {
+                  const agent = agents.find((a) => a.id === agentId);
                   if (!agent) return null;
                   return (
-                    <div key={agentId} className={cn('p-1 rounded-md', agent.bg)} title={agent.name}>
+                    <div key={agentId} className={cn('p-1 rounded-md', agent.bgClass)} title={agent.name}>
                       <DynamicIcon name={agent.icon} className={cn('w-3.5 h-3.5', agent.color)} />
                     </div>
                   );
@@ -600,15 +742,15 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
               <Tabs value={councilTab} onValueChange={setCouncilTab}>
                 <TabsList className="w-full">
                   <TabsTrigger value="debate" className="flex-1 text-xs">
-                    <Swords className="w-3 h-3" />
+                    <Flame className="w-3 h-3" />
                     Спор
                   </TabsTrigger>
                   <TabsTrigger value="arbiter" className="flex-1 text-xs">
-                    <Flame className="w-3 h-3" />
+                    <MessageSquare className="w-3 h-3" />
                     Решение
                   </TabsTrigger>
                   <TabsTrigger value="critiques" className="flex-1 text-xs">
-                    <MessageSquare className="w-3 h-3" />
+                    <CheckCircle2 className="w-3 h-3" />
                     Замечания
                     {councilCritiques.length > 0 && (
                       <Badge variant="secondary" className="ml-1 h-4 px-1 text-[10px]">
@@ -622,13 +764,12 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
                 <TabsContent value="debate" className="mt-3">
                   <div className="space-y-3">
                     {councilResult.debate.map((entry, i) => {
-                      const agent = COUNCIL_AGENTS.find((a) => a.id === entry.role || a.name === entry.role);
-                      const agentConfig = agent || COUNCIL_AGENTS.find((a) => a.id === 'writer');
+                      const agentConfig = findAgentForRole(entry.role);
                       return (
                         <Card key={i} className={cn('border-l-4 py-0', agentConfig?.color?.replace('text-', 'border-') || 'border-l-amber-500')}>
                           <CardHeader className="py-3 px-3">
                             <CardTitle className="flex items-center gap-2 text-sm">
-                              <div className={cn('p-1 rounded-md', agentConfig?.bg || 'bg-amber-500/10')}>
+                              <div className={cn('p-1 rounded-md', agentConfig?.bgClass || 'bg-amber-500/10')}>
                                 <DynamicIcon name={agentConfig?.icon || 'Sparkles'} className={cn('w-4 h-4', agentConfig?.color || 'text-amber-600')} />
                               </div>
                               <span className={agentConfig?.color}>{agentConfig?.name || entry.role}</span>
@@ -878,36 +1019,77 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
           <div className="space-y-5 mt-4">
             {/* Agent Selection */}
             <div>
-              <Label className="text-sm font-medium mb-3 block">Участники совета</Label>
-              <div className="space-y-2">
-                {COUNCIL_AGENTS.map((agent) => {
-                  const isSelected = councilAgents.includes(agent.id);
-                  return (
-                    <div
-                      key={agent.id}
-                      className={cn(
-                        'flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-all',
-                        isSelected
-                          ? cn(agent.bg, 'border-current', agent.color.replace('text-', 'border-'))
-                          : 'border-border hover:border-violet-500/30'
-                      )}
-                      onClick={() => toggleAgent(agent.id)}
-                    >
-                      <Checkbox
-                        checked={isSelected}
-                        onCheckedChange={() => toggleAgent(agent.id)}
-                      />
-                      <div className={cn('p-1.5 rounded-md', agent.bg)}>
-                        <DynamicIcon name={agent.icon} className={cn('w-4 h-4', agent.color)} />
-                      </div>
-                      <div className="flex-1">
-                        <p className={cn('text-sm font-medium', isSelected ? agent.color : '')}>{agent.name}</p>
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className="flex items-center justify-between mb-3">
+                <Label className="text-sm font-medium">Участники совета</Label>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-xs gap-1"
+                  onClick={openCreateAgentDialog}
+                >
+                  <Plus className="w-3 h-3" />
+                  Новый агент
+                </Button>
               </div>
-              {councilAgents.length < 2 && (
+              {agentsLoading ? (
+                <div className="flex items-center justify-center py-6">
+                  <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {agents.map((agent) => {
+                    const isSelected = councilAgentIds.includes(agent.id);
+                    return (
+                      <div
+                        key={agent.id}
+                        className={cn(
+                          'flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-all group',
+                          isSelected
+                            ? cn(agent.bgClass, 'border-current', agent.color.replace('text-', 'border-'))
+                            : 'border-border hover:border-violet-500/30'
+                        )}
+                        onClick={() => toggleAgent(agent.id)}
+                      >
+                        <Checkbox
+                          checked={isSelected}
+                          onCheckedChange={() => toggleAgent(agent.id)}
+                        />
+                        <div className={cn('p-1.5 rounded-md', agent.bgClass)}>
+                          <DynamicIcon name={agent.icon} className={cn('w-4 h-4', agent.color)} />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className={cn('text-sm font-medium truncate', isSelected ? agent.color : '')}>{agent.name}</p>
+                          {agent.model !== 'default' && (
+                            <p className="text-[10px] text-muted-foreground">
+                              Модель: {MODEL_OPTIONS.find((m) => m.value === agent.model)?.label || agent.model}
+                            </p>
+                          )}
+                        </div>
+                        {/* Edit/Delete buttons on hover */}
+                        <div className="flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                          <button
+                            className="h-5 w-5 rounded-full bg-muted/80 flex items-center justify-center hover:bg-amber-500/20"
+                            onClick={(e) => { e.stopPropagation(); openEditAgentDialog(agent); }}
+                            title="Редактировать"
+                          >
+                            <Pencil className="w-2.5 h-2.5" />
+                          </button>
+                          {!agent.isBuiltIn && (
+                            <button
+                              className="h-5 w-5 rounded-full bg-muted/80 flex items-center justify-center hover:bg-red-500/20"
+                              onClick={(e) => { e.stopPropagation(); handleDeleteAgent(agent); }}
+                              title="Удалить"
+                            >
+                              <Trash2 className="w-2.5 h-2.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {councilAgentIds.length < 2 && (
                 <p className="text-xs text-amber-600 mt-2">Выберите минимум 2 агента</p>
               )}
             </div>
@@ -942,7 +1124,7 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
               <Button
                 className="flex-1 bg-gradient-to-r from-violet-600 to-amber-600 hover:from-violet-700 hover:to-amber-700 text-white border-0"
                 onClick={launchCouncil}
-                disabled={councilAgents.length < 2 || !chapterId}
+                disabled={councilAgentIds.length < 2 || !chapterId}
               >
                 <Flame className="w-4 h-4 mr-1.5" />
                 Запустить
@@ -952,6 +1134,51 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
             {!chapterId && (
               <p className="text-xs text-amber-600 text-center">Сначала выберите главу для анализа</p>
             )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Council Agent Edit/Create Dialog */}
+      <Dialog open={showAgentDialog} onOpenChange={(open) => { if (!open) { setShowAgentDialog(false); setEditingAgent(null); resetAgentForm(); } }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              {editingAgent ? (
+                <>
+                  <Settings2 className="w-5 h-5 text-violet-600" />
+                  Редактировать: {editingAgent.name}
+                </>
+              ) : (
+                <>
+                  <Plus className="w-5 h-5 text-violet-600" />
+                  Новый агент совета
+                </>
+              )}
+            </DialogTitle>
+            {editingAgent?.isBuiltIn && (
+              <DialogDescription>
+                Встроенный агент — можно изменить промт и параметры, но нельзя удалить
+              </DialogDescription>
+            )}
+          </DialogHeader>
+          <div className="space-y-4 mt-4">
+            <AgentForm agentForm={agentForm} setAgentForm={setAgentForm} />
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => { setShowAgentDialog(false); setEditingAgent(null); resetAgentForm(); }}
+              >
+                Отмена
+              </Button>
+              <Button
+                className="flex-1 bg-violet-600 hover:bg-violet-700 text-white"
+                onClick={editingAgent ? handleUpdateAgent : handleCreateAgent}
+                disabled={agentSaving || !agentForm.name.trim() || !agentForm.systemPrompt.trim()}
+              >
+                {agentSaving ? 'Сохранение...' : editingAgent ? 'Сохранить' : 'Создать'}
+              </Button>
+            </div>
           </div>
         </DialogContent>
       </Dialog>
@@ -1105,6 +1332,101 @@ function ModeForm({
         />
         <p className="text-[10px] text-muted-foreground mt-1">
           Этот промт определяет поведение AI-редактора. Чем точнее описана роль, тем качественнее анализ.
+        </p>
+      </div>
+    </>
+  );
+}
+
+/** Shared form for creating/editing council agents */
+function AgentForm({
+  agentForm,
+  setAgentForm,
+}: {
+  agentForm: { name: string; icon: string; systemPrompt: string; color: string; bgClass: string; model: string };
+  setAgentForm: React.Dispatch<React.SetStateAction<typeof agentForm>>;
+}) {
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <Label>Название</Label>
+          <Input
+            placeholder="Название агента"
+            value={agentForm.name}
+            onChange={(e) => setAgentForm((f) => ({ ...f, name: e.target.value }))}
+          />
+        </div>
+        <div>
+          <Label>Иконка</Label>
+          <Select value={agentForm.icon} onValueChange={(v) => setAgentForm((f) => ({ ...f, icon: v }))}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ICON_OPTIONS.map((icon) => (
+                <SelectItem key={icon} value={icon}>
+                  <span className="flex items-center gap-2">
+                    <DynamicIcon name={icon} className="w-3.5 h-3.5" />
+                    {icon}
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      <div>
+        <Label>Цвет</Label>
+        <div className="flex flex-wrap gap-1.5">
+          {COLOR_OPTIONS.map((opt) => (
+            <button
+              key={opt.color}
+              className={cn(
+                'px-2.5 py-1 rounded text-xs border transition-colors',
+                agentForm.color === opt.color
+                  ? `${opt.bg} ${opt.color} border-current`
+                  : 'border-border hover:border-violet-500/30'
+              )}
+              onClick={() => setAgentForm((f) => ({ ...f, color: opt.color, bgClass: opt.bg }))}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <Label>Модель</Label>
+        <Select value={agentForm.model} onValueChange={(v) => setAgentForm((f) => ({ ...f, model: v }))}>
+          <SelectTrigger>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {MODEL_OPTIONS.map((opt) => (
+              <SelectItem key={opt.value} value={opt.value}>
+                {opt.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-[10px] text-muted-foreground mt-1">
+              Определяет стиль ответов агента
+        </p>
+      </div>
+
+      <div>
+        <Label>Системный промт</Label>
+        <Textarea
+          placeholder="Ты — агент совета, который..."
+          value={agentForm.systemPrompt}
+          onChange={(e) => setAgentForm((f) => ({ ...f, systemPrompt: e.target.value }))}
+          rows={8}
+          className="text-sm"
+        />
+        <p className="text-[10px] text-muted-foreground mt-1">
+          Этот промт определяет поведение агента в совете. Чем точнее описана роль, тем точнее анализ.
         </p>
       </div>
     </>

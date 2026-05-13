@@ -28,6 +28,7 @@ model Project {
   facts           Fact[]
   contradictions  Contradiction[]
   critiques       Critique[]
+  councilAgents   CouncilAgent[]
 }
 
 model Chapter {
@@ -228,4 +229,23 @@ model Critique {
 
   @@index([projectId])
   @@index([authorDecision])
+}
+
+model CouncilAgent {
+  id           String   @id @default(cuid())
+  projectId    String
+  name         String
+  icon         String   @default("Sparkles")
+  systemPrompt String   @default("")
+  color        String   @default("text-amber-600")
+  bgClass      String   @default("bg-amber-500/10")
+  model        String   @default("default")
+  isBuiltIn    Boolean  @default(false)
+  order        Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  project      Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
 }

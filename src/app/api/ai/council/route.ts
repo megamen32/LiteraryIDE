@@ -4,31 +4,24 @@ import ZAI from "z-ai-web-dev-sdk";
 
 const MAX_CONTENT_CHARS = 12000;
 
-// ---------- Agent system prompts ----------
+// ---------- Legacy agent system prompts (fallback) ----------
 
-const AGENT_PROMPTS: Record<string, string> = {
+const LEGACY_AGENT_PROMPTS: Record<string, string> = {
   writer: `Ты — писатель, который защищает авторский замысел, атмосферу, индивидуальность текста и смысл сцены. Ты видишь, что автор хотел сказать, даже если это получилось неидеально. Ты веришь в текст и ищешь в нём силу. Твоя задача — отстоять то, что работает, и объяснить зачем это нужно. Отвечай на русском. Формат: что работает, что не работает, что автор вероятно хотел сделать, риски, решение.`,
-
   critic: `Ты — критик, который атакует слабые места: пустые сцены, декоративный конфликт, неубедительные решения, лишнюю экспозицию. Будь жёстким но справедливым. Не щади слабые места, но признавай сильные. Твоя задача — найти всё, что тянет текст вниз. Отвечай на русском. Формат: что работает, что не работает, риски, решение.`,
-
   fan: `Ты — вовлечённый читатель. Что цепляет? Где хочется читать дальше? Что нельзя вырезать? Ты не анализируешь технику — ты живёшь в истории. Твоя задача — защитить то, что заставляет читать, и указать где теряется интерес. Отвечай на русском. Формат: что работает, что не работает, что цепляет, риски, решение.`,
-
   dramatist: `Ты — драматург. Проверяй конфликт, ставки, изменение ситуации, темп, кульминацию и переход к следующей сцене. Каждая сцена должна менять положение дел. Если ничего не изменилось — сцена мертва. Твоя задача — оценить драматургическую структуру. Отвечай на русском. Формат: что работает, что не работает, риски, решение.`,
-
   psychologist: `Ты — психолог персонажа. Проверяй мотивацию, травмы, желания, страхи, переломы и эмоциональные реакции. Персонаж должен действовать из внутренней логики, а не из сюжета. Если мотивация фальшивая — укажи. Твоя задача — оценить психологическую достоверность. Отвечай на русском. Формат: что работает, что не работает, риски, решение.`,
 };
 
-// ---------- Agent mode mapping for Critique table ----------
-
-const AGENT_MODE_MAP: Record<string, string> = {
-  writer: "council_writer",
-  critic: "council_critic",
-  fan: "council_fan",
-  dramatist: "council_dramatist",
-  psychologist: "council_psychologist",
+const LEGACY_AGENT_LABELS: Record<string, string> = {
+  writer: "Писатель",
+  critic: "Критик",
+  fan: "Фанат",
+  dramatist: "Драматург",
+  psychologist: "Психолог",
 };
 
-const DEFAULT_AGENTS = ["writer", "critic", "fan"];
 const DEFAULT_ROUNDS = 1;
 
 const DEBATE_PROMPT = `Вот мнения других редакторов. С чем ты согласен? С чем споришь? Что они упустили? Отвечай на русском. Будь конкретен — указывай, с чьим мнением именно ты споришь и почему.`;
@@ -141,7 +134,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const { projectId, chapterId } = body;
-    const agents: string[] = body.agents || DEFAULT_AGENTS;
+    const agentIds: string[] = body.agents || [];
     const rounds: number = body.rounds ?? DEFAULT_ROUNDS;
 
     if (!projectId) {
@@ -151,19 +144,54 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "chapterId is required" }, { status: 400 });
     }
 
-    // Validate agents
-    const validAgents = agents.filter((a: string) => AGENT_PROMPTS[a]);
-    if (validAgents.length === 0) {
-      return NextResponse.json(
-        { error: `Неизвестные агенты. Доступные: ${Object.keys(AGENT_PROMPTS).join(", ")}` },
-        { status: 400 }
-      );
-    }
-
     // Load project
     const project = await db.project.findUnique({ where: { id: projectId } });
     if (!project) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
+
+    // Load council agents from DB
+    const allDbAgents = await db.councilAgent.findMany({
+      where: { projectId },
+      orderBy: { order: "asc" },
+    });
+
+    // Build agent map: id -> { name, systemPrompt }
+    // Resolve agent IDs — support both DB cuid IDs and legacy string keys
+    interface AgentInfo {
+      id: string;
+      name: string;
+      systemPrompt: string;
+    }
+
+    const resolvedAgents: AgentInfo[] = [];
+
+    for (const agentId of agentIds) {
+      // First try to find by DB id
+      const dbAgent = allDbAgents.find((a) => a.id === agentId);
+      if (dbAgent) {
+        resolvedAgents.push({
+          id: dbAgent.id,
+          name: dbAgent.name,
+          systemPrompt: dbAgent.systemPrompt,
+        });
+        continue;
+      }
+      // Fallback: try legacy key
+      if (LEGACY_AGENT_PROMPTS[agentId]) {
+        resolvedAgents.push({
+          id: agentId,
+          name: LEGACY_AGENT_LABELS[agentId] || agentId,
+          systemPrompt: LEGACY_AGENT_PROMPTS[agentId],
+        });
+      }
+    }
+
+    if (resolvedAgents.length === 0) {
+      return NextResponse.json(
+        { error: "Неизвестные агенты. Создайте агентов в настройках совета." },
+        { status: 400 }
+      );
     }
 
     // Load chapter
@@ -214,18 +242,18 @@ export async function POST(request: Request) {
     // ===== STEP 1: Independent agent analyses =====
     const agentAnalyses: Record<string, string> = {};
 
-    for (const agent of validAgents) {
-      const systemPrompt = AGENT_PROMPTS[agent];
+    for (const agent of resolvedAgents) {
+      const systemPrompt = agent.systemPrompt;
       if (!systemPrompt) continue;
 
       try {
         const analysis = await callLLM(zai, systemPrompt, sharedUserPrompt);
         if (analysis.trim()) {
-          agentAnalyses[agent] = analysis.trim();
+          agentAnalyses[agent.id] = analysis.trim();
         }
       } catch (err) {
-        console.error(`Agent "${agent}" failed:`, err);
-        agentAnalyses[agent] = `[Ошибка: агент "${agent}" не смог выполнить анализ]`;
+        console.error(`Agent "${agent.name}" failed:`, err);
+        agentAnalyses[agent.id] = `[Ошибка: агент "${agent.name}" не смог выполнить анализ]`;
       }
     }
 
@@ -236,42 +264,44 @@ export async function POST(request: Request) {
       );
     }
 
+    // Helper: get agent name by ID
+    const getAgentName = (agentId: string): string => {
+      const agent = resolvedAgents.find((a) => a.id === agentId);
+      return agent?.name || agentId;
+    };
+
     // ===== STEP 2: Debate rounds =====
     // Track the evolving stance for each agent
     const agentStances: Record<string, string> = { ...agentAnalyses };
     const debateLog: Array<{ role: string; stance: string }> = [];
 
     // Log initial analyses
-    for (const [agent, stance] of Object.entries(agentStances)) {
-      debateLog.push({ role: agent, stance });
+    for (const [agentId, stance] of Object.entries(agentStances)) {
+      debateLog.push({ role: agentId, stance });
     }
 
     // Run debate rounds
     const actualRounds = Math.max(1, Math.min(rounds, 3)); // clamp 1-3
 
     for (let round = 0; round < actualRounds; round++) {
-      const otherOpinions = Object.entries(agentStances)
-        .map(([a, s]) => `--- ${agentLabel(a)} ---\n${s}`)
-        .join("\n\n");
-
       const roundUpdates: Record<string, string> = {};
 
-      for (const agent of validAgents) {
-        const systemPrompt = AGENT_PROMPTS[agent];
+      for (const agent of resolvedAgents) {
+        const systemPrompt = agent.systemPrompt;
         if (!systemPrompt) continue;
 
         // Show each agent the opinions of ALL other agents
         const otherAgentOpinions = Object.entries(agentStances)
-          .filter(([a]) => a !== agent)
-          .map(([a, s]) => `--- ${agentLabel(a)} ---\n${s}`)
+          .filter(([a]) => a !== agent.id)
+          .map(([a, s]) => `--- ${getAgentName(a)} ---\n${s}`)
           .join("\n\n");
 
         if (!otherAgentOpinions.trim()) continue;
 
         const debateUserPrompt = [
-          `Ты — ${agentLabel(agent)}. Вот твой первоначальный анализ:`,
+          `Ты — ${agent.name}. Вот твой первоначальный анализ:`,
           "",
-          agentStances[agent],
+          agentStances[agent.id],
           "",
           "Вот мнения других редакторов:",
           "",
@@ -283,23 +313,23 @@ export async function POST(request: Request) {
         try {
           const response = await callLLM(zai, systemPrompt, debateUserPrompt);
           if (response.trim()) {
-            roundUpdates[agent] = response.trim();
+            roundUpdates[agent.id] = response.trim();
           }
         } catch (err) {
-          console.error(`Agent "${agent}" debate round ${round + 1} failed:`, err);
+          console.error(`Agent "${agent.name}" debate round ${round + 1} failed:`, err);
         }
       }
 
       // Update stances with debate responses
-      for (const [agent, update] of Object.entries(roundUpdates)) {
-        agentStances[agent] = update;
-        debateLog.push({ role: `${agent}_round${round + 1}`, stance: update });
+      for (const [agentId, update] of Object.entries(roundUpdates)) {
+        agentStances[agentId] = update;
+        debateLog.push({ role: `${agentId}_round${round + 1}`, stance: update });
       }
     }
 
     // ===== STEP 3: Arbiter decision =====
     const allOpinions = Object.entries(agentStances)
-      .map(([agent, stance]) => `=== ${agentLabel(agent)} ===\n${stance}`)
+      .map(([agentId, stance]) => `=== ${getAgentName(agentId)} ===\n${stance}`)
       .join("\n\n");
 
     const arbiterUserPrompt = [
@@ -387,7 +417,8 @@ export async function POST(request: Request) {
           chapterId,
           mode: "council",
           content: JSON.stringify({
-            agents: validAgents,
+            agents: resolvedAgents.map((a) => a.id),
+            agentNames: resolvedAgents.map((a) => a.name),
             rounds: actualRounds,
             arbiterDecision,
             critiqueCount: savedCritiques.length,
@@ -426,18 +457,6 @@ export async function POST(request: Request) {
 }
 
 // ---------- Utilities ----------
-
-/** Map agent key to Russian label */
-function agentLabel(agent: string): string {
-  const labels: Record<string, string> = {
-    writer: "Писатель",
-    critic: "Критик",
-    fan: "Фанат",
-    dramatist: "Драматург",
-    psychologist: "Психолог",
-  };
-  return labels[agent] || agent;
-}
 
 /** Validate severity against allowed values */
 function validateSeverity(val: unknown): string {

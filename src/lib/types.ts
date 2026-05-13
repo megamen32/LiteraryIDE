@@ -223,6 +223,21 @@ export interface ExtractedData {
   merged?: number;
 }
 
+export interface CouncilAgent {
+  id: string;
+  projectId: string;
+  name: string;
+  icon: string;
+  systemPrompt: string;
+  color: string;
+  bgClass: string;
+  model: string;
+  isBuiltIn: boolean;
+  order: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface CouncilResult {
   debate: Array<{
     role: string;

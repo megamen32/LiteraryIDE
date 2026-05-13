@@ -8,7 +8,7 @@ export async function PATCH(
   try {
     const { id } = await params;
     const body = await request.json();
-    const { name, description } = body;
+    const { name, description, source } = body;
 
     const existing = await db.location.findUnique({ where: { id } });
     if (!existing) {
@@ -20,6 +20,7 @@ export async function PATCH(
       data: {
         ...(name !== undefined && { name: name.trim() }),
         ...(description !== undefined && { description: description.trim() }),
+        ...(source !== undefined && { source }),
       },
     });
 

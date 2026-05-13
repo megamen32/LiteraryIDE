@@ -218,3 +218,100 @@ Stage Summary:
 - LLM settings: Per-project API configuration (base URL, token, model)
 - Critique system: Structured critiques with severity, category, author decisions (accept/reject/postpone)
 - Facts: Key assertions about world and characters with confidence and type tracking
+
+---
+Task ID: 1
+Agent: backend-fixer
+Task: Fix entity PATCH API routes to handle `source` field
+
+Work Log:
+- Read all 4 entity PATCH route files (characters, locations, plotlines, conflicts)
+- Added `source` to destructured body fields in each PATCH handler:
+  - `/api/characters/[id]/route.ts`: Added `source` to destructuring and `...(source !== undefined && { source })` to data object
+  - `/api/locations/[id]/route.ts`: Added `source` to destructuring and `...(source !== undefined && { source })` to data object
+  - `/api/plotlines/[id]/route.ts`: Added `source` to destructuring and `...(source !== undefined && { source })` to data object
+  - `/api/conflicts/[id]/route.ts`: Added `source` to destructuring and `...(source !== undefined && { source })` to data object
+- The `source` field accepts "author" or "ai" values, matching the Prisma schema
+- When frontend sends `source: "author"` on manual edit, the backend now persists it to the database
+- Lint passes clean with no errors
+
+Stage Summary:
+- All 4 entity PATCH routes now properly handle the `source` field
+- Frontend entity edits (which send `source: "author"`) are now correctly persisted to the database
+- Source tracking is now end-to-end: frontend marks edits as "author" → backend saves it → DB stores it
+
+---
+Task ID: 2
+Agent: editorial-board-enhancer
+Task: Enhance Editorial Board with editable council agents (CRUD from DB)
+
+Work Log:
+- Added `CouncilAgent` model to Prisma schema with fields: id, projectId, name, icon, systemPrompt, color, bgClass, model, isBuiltIn, order, createdAt, updatedAt
+- Added `councilAgents CouncilAgent[]` relation to Project model
+- Ran `bun run db:push` successfully
+- Created API routes for CouncilAgent:
+  - `GET /api/projects/[id]/council-agents` — Lists agents with auto-seeding of 5 built-in agents
+  - `POST /api/projects/[id]/council-agents` — Creates new custom council agent
+  - `PATCH /api/council-agents/[id]` — Updates agent fields (name, icon, systemPrompt, color, bgClass, model)
+  - `DELETE /api/council-agents/[id]` — Deletes agent (403 for built-in)
+- Added `CouncilAgent` interface to types.ts
+- Added `councilAgentsApi` to api.ts (list, create, update, delete)
+- Rewrote `editorial-board.tsx` with dynamic council agents from DB:
+  - Replaced hardcoded `COUNCIL_AGENTS` with `agents` state loaded from DB
+  - Council dialog shows DB-loaded agents with checkboxes, edit (pencil), delete (trash) on hover
+  - "Новый агент" button in council dialog header
+  - `AgentForm` component: name, icon picker, color picker (9 colors), model selector, system prompt textarea
+  - `MODEL_OPTIONS`: default, creative, precise, fast
+  - Council launch passes agent IDs (cuid strings) instead of hardcoded keys
+  - Debate results use `findAgentForRole()` for agent styling by ID or name
+- Updated council API route (`/api/ai/council/route.ts`):
+  - Loads agent system prompts from `CouncilAgent` DB table
+  - Keeps `LEGACY_AGENT_PROMPTS` as fallback for backward compatibility
+  - Resolves agent IDs to { name, systemPrompt } from DB
+  - Uses agent names in debate prompts and arbiter summaries
+  - Saves agentNames in analysis result JSON
+- Lint passes clean, dev server compiling successfully
+
+Stage Summary:
+- Council agents are fully editable: create, edit name/icon/prompt/color/model, delete custom agents
+- Built-in 5 agents auto-seed on first load, can be edited but not deleted
+- Model selector per agent (default/creative/precise/fast) stored in DB
+- Council backend reads agent system prompts from DB instead of hardcoded map
+- Backward compatible with old-style agent keys
+
+---
+Task ID: 5
+Agent: Main
+Task: Romance map drag-and-drop + relaxation algorithm improvements
+
+Work Log:
+- Enhanced relaxation layout algorithm in novel-map.tsx:
+  - Added cooling schedule (forces decrease over iterations)
+  - Improved spring-like edge attraction with ideal length (180px)
+  - Added velocity capping (maxV=15) to prevent oscillation
+  - Increased iterations from 120 to 150
+  - Pinned nodes don't move during relaxation
+- Added touch event support for mobile:
+  - handleTouchStart, handleTouchMove, handleTouchEnd for canvas panning
+  - handleNodeTouchStart for node dragging on touch devices
+  - Proper touch identifier tracking
+- Added "Re-layout" button (RotateCcw icon) to re-run relaxation on current positions
+- Added "Fit to view" button (Maximize2 icon) to auto-zoom to fit all nodes
+- Added entity type filter buttons (Персонажи/Локации/Сюжеты/Конфликты) — toggle visibility
+- Added node pinning feature — click "Закрепить" on selected node to pin it in place
+  - Pinned nodes survive re-layout (won't move)
+  - Pin indicator (📌) shown on pinned nodes
+- Added edge highlighting — edges connected to selected node are brighter/thicker
+- Added drop shadow filter on dragged nodes
+- Added relaxing state indicator badge
+- Updated legend with pin indicator
+- All existing functionality preserved
+- Lint passes clean, dev server running
+
+Stage Summary:
+- Map now has full touch support for mobile drag-and-pan
+- Re-layout button recalculates positions while respecting pinned nodes
+- Fit-to-view auto-zooms to show all nodes
+- Type filters allow focusing on specific entity types
+- Pinning allows fixing important nodes in place
+- Improved relaxation algorithm with cooling, velocity capping, and spring forces

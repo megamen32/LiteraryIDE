@@ -8,7 +8,7 @@ export async function PATCH(
   try {
     const { id } = await params;
     const body = await request.json();
-    const { name, description, motivation, traits, role, firstAppearanceChId, color } = body;
+    const { name, description, motivation, traits, role, firstAppearanceChId, color, source } = body;
 
     const existing = await db.character.findUnique({ where: { id } });
     if (!existing) {
@@ -25,6 +25,7 @@ export async function PATCH(
         ...(role !== undefined && { role: role.trim() }),
         ...(firstAppearanceChId !== undefined && { firstAppearanceChId: firstAppearanceChId || null }),
         ...(color !== undefined && { color }),
+        ...(source !== undefined && { source }),
       },
     });
 

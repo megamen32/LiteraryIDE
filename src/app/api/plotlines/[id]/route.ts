@@ -8,7 +8,7 @@ export async function PATCH(
   try {
     const { id } = await params;
     const body = await request.json();
-    const { name, description, status, color } = body;
+    const { name, description, status, color, source } = body;
 
     const existing = await db.plotLine.findUnique({ where: { id } });
     if (!existing) {
@@ -22,6 +22,7 @@ export async function PATCH(
         ...(description !== undefined && { description: description.trim() }),
         ...(status !== undefined && { status }),
         ...(color !== undefined && { color }),
+        ...(source !== undefined && { source }),
       },
     });
 

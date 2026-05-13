@@ -1,4 +1,4 @@
-import type { Project, Chapter, Character, Location, PlotLine, Conflict, Scene, AnalysisResult, EditorialMode, EditorialModeConfig, EntityRelation, Fact, Contradiction, Critique, ExtractedData, CouncilResult } from './types';
+import type { Project, Chapter, Character, Location, PlotLine, Conflict, Scene, AnalysisResult, EditorialMode, EditorialModeConfig, EntityRelation, Fact, Contradiction, Critique, ExtractedData, CouncilResult, CouncilAgent } from './types';
 
 const API_BASE = '/api';
 
@@ -119,6 +119,17 @@ export const contradictionsApi = {
 // Scenes
 export const scenesApi = {
   list: (projectId: string) => fetchAPI<Scene[]>(`/projects/${projectId}/scenes`),
+};
+
+// Council Agents
+export const councilAgentsApi = {
+  list: (projectId: string) => fetchAPI<CouncilAgent[]>(`/projects/${projectId}/council-agents`),
+  create: (projectId: string, data: Partial<CouncilAgent>) =>
+    fetchAPI<CouncilAgent>(`/projects/${projectId}/council-agents`, { method: 'POST', body: JSON.stringify(data) }),
+  update: (id: string, data: Partial<CouncilAgent>) =>
+    fetchAPI<CouncilAgent>(`/council-agents/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  delete: (id: string) =>
+    fetchAPI<void>(`/council-agents/${id}`, { method: 'DELETE' }),
 };
 
 // Critiques
