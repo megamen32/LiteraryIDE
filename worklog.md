@@ -37,3 +37,184 @@ Stage Summary:
 - Editorial board: Fully configurable — create new agents, edit prompts/icons/colors, delete custom ones
 - Source tracking: Entities marked "author" when manually edited, "ai" when auto-generated
 - All APIs tested and working, lint passes clean
+
+---
+Task ID: 2-b
+Agent: council-backend
+Task: AI council analysis backend route
+
+Work Log:
+- Created `/api/ai/council/route.ts` — multi-agent editorial council backend
+- Defined 5 agent personas with distinct Russian-language system prompts: Writer (Писатель), Critic (Критик), Fan (Фанат), Dramatist (Драматург), Psychologist (Психолог)
+- Implemented POST handler accepting `{ projectId, chapterId, agents?, rounds? }` with defaults
+- Step 1: Loads chapter text (truncated to 12000 chars) + project entities (characters, locations, plotlines, conflicts) as context
+- Step 2: Runs independent agent analyses sequentially, each with its own system prompt
+- Step 3: Debate rounds — each agent sees other agents' opinions and responds with agreement/disagreement; configurable 1-3 rounds
+- Step 4: Arbiter LLM call — synthesizes all debate results into a final decision with structured critique extraction
+- Step 5: Parses JSON critiques from arbiter response (severity: critical/warning/suggestion, category: beauty/conflict/motivation/value/consistency/other)
+- Step 6: Saves extracted critiques to Critique table with agentMode="council_arbiter"
+- Step 7: Saves council analysis result to AnalysisResult table with mode="council"
+- Returns `{ debate, arbiterDecision, critiques }` matching CouncilResult type from types.ts
+- Added helper functions: toStr(), extractJsonBlock(), buildProjectContext(), callLLM(), agentLabel(), validateSeverity(), validateCategory()
+- Error handling follows existing patterns (1301/contentFilter, 400, timeout)
+- Lint passes clean
+
+Stage Summary:
+- Full council analysis pipeline: independent analysis → debate → arbiter decision → structured critiques
+- Critiques persisted to DB for tracking (authorDecision defaults to "open")
+- Compatible with existing frontend types (CouncilResult in types.ts, aiApi.councilAnalysis in api.ts)
+
+---
+Task ID: 3-b
+Agent: frontend-council-llm
+Task: Add Council mode to editorial board, LLM settings UI, and contradiction find button
+
+Work Log:
+- Updated `editorial-board.tsx` with full Council mode:
+  - Added "Запустить совет" gradient button below mode selection
+  - Council configuration dialog with agent checkboxes (Писатель, Критик, Фанат, Драматург, Психолог), default: Писатель+Критик+Фанат
+  - Rounds selection (1-3) with descriptive labels
+  - Progress indicator with 3 animated stages: "Агенты анализируют...", "Агенты спорят...", "Арбитр выносит решение..."
+  - Agent avatar display during progress
+  - Council results displayed in 3 tabs:
+    - Tab "Спор": each agent's stance in colored card layout with role icon and border accent
+    - Tab "Решение": arbiter decision rendered as markdown in highlighted card
+    - Tab "Замечания": structured critiques with severity badges (Критично/Внимание/Совет), category labels, and accept/reject/postpone action buttons
+  - Critique decisions: ✅ Принять (green), ❌ Отклонить (red), ⏳ Отложить (amber) via critiquesApi.update
+  - Council icon in collapsed sidebar panel
+  - "Закрыть результаты совета" button to dismiss and return to regular analysis
+  - Council results clear when chapter changes
+- Created `llm-settings-dialog.tsx` component:
+  - API Base URL input (placeholder: https://api.openai.com/v1)
+  - API Token input (password type with show/hide toggle)
+  - Model input (placeholder: gpt-4o)
+  - Save via projectsApi.update with llmApiBase, llmApiToken, llmModel fields
+  - Settings loaded from project data on dialog open
+- Updated `page.tsx` (main page):
+  - "Найти противоречия" button in top bar with AlertTriangle icon, orange styling
+  - Loading state with spinner during contradiction search
+  - Toast notification with count of contradictions found
+  - Contradiction count in stats bar (orange AlertTriangle icon, shown when count > 0)
+  - LLM Settings gear icon button in top bar (Settings icon)
+  - LlmSettingsDialog integrated with project data
+  - All existing functionality preserved (import/export, map, sidebar toggle, etc.)
+
+Stage Summary:
+- Council mode: premium-feeling multi-agent debate with animated progress, rich result tabs, and actionable critique decisions
+- LLM settings: non-intrusive gear icon → clean dialog with secure token input
+- Contradiction finder: eye-catching orange button, live count in stats, toast feedback
+- Lint passes clean, dev server running without errors
+
+---
+Task ID: 2-c
+Agent: crud-routes
+Task: CRUD API routes for Fact, Contradiction, Critique, Scenes
+
+Work Log:
+- Created `/api/projects/[id]/facts/route.ts` — GET (list all facts for project) + POST (create fact with validation)
+- Created `/api/facts/[id]/route.ts` — PATCH (update fact, auto-sets source to "author" on content edit) + DELETE
+- Created `/api/projects/[id]/contradictions/route.ts` — GET (list with optional `?status=` filter) + POST (create with validation)
+- Created `/api/contradictions/[id]/route.ts` — PATCH (update with status validation) + DELETE
+- Created `/api/projects/[id]/critiques/route.ts` — GET (list with optional `?chapterId=` filter) + POST (create with validation)
+- Created `/api/critiques/[id]/route.ts` — PATCH (update with authorDecision validation) + DELETE
+- Created `/api/projects/[id]/scenes/route.ts` — GET (list all scenes across all chapters, includes chapter info, ordered by chapter order then scene order)
+- All routes follow existing project patterns (async params, error handling, try/catch, 404 checks)
+- Lint passes clean
+
+Stage Summary:
+- 7 new route files created covering Fact, Contradiction, Critique, and Scene models
+- All routes use Next.js 16 async params pattern (`params: Promise<{ id: string }>`)
+- Facts: auto-marks source as "author" when content is edited via PATCH
+- Contradictions: supports `?status=open` query filter; validates status values on PATCH
+- Critiques: supports `?chapterId=xxx` query filter; validates authorDecision values on PATCH
+- Scenes: includes related chapter data (id, title, order) for context; ordered by chapter then scene order
+
+---
+Task ID: 2-a
+Agent: contradiction-backend
+Task: AI contradiction detection backend route
+
+Work Log:
+- Read existing extract route for patterns (ZAI SDK, toStr, parseJsonResponse, truncation)
+- Read Prisma schema to verify Fact and Contradiction model fields
+- Created /src/app/api/ai/contradictions/route.ts with full implementation
+- POST handler accepting { projectId }
+- Loads all chapters, characters, locations, plotLines, conflicts, and existing facts from DB
+- Smart content aggregation: full text if total ≤ 40K chars, progressive truncation otherwise
+- Russian-language system prompt covering 8 contradiction types
+- Extracts facts with type, confidence, source entity
+- Validates all LLM output (entity IDs, chapter IDs, types, severity)
+- Deletes old AI-sourced contradictions and facts before creating new ones
+- Creates Contradiction and Fact records in DB with validated data
+- Returns { contradictions: [...], facts: [...] } with 201 status
+- Lint passes cleanly, dev server running
+
+Stage Summary:
+- Complete /api/ai/contradictions route analyzing full project text for 8 types of contradictions and extracting key facts
+- Follows established patterns from extract route
+- All prompts and messages in Russian
+
+---
+Task ID: 3-a
+Agent: sidebar-updater
+Task: Update sidebar with scenes and contradictions views
+
+Work Log:
+- Added `scenesApi` to `api.ts` with `list(projectId)` method
+- Added `Scene` to the import types in `api.ts`
+- Updated `sidebar.tsx` with comprehensive changes:
+  - Added new imports: `Clapperboard`, `AlertTriangle`, `Search` from lucide-react
+  - Added `scenesApi`, `contradictionsApi`, `aiApi` from api.ts
+  - Added `Scene`, `Contradiction` from types
+  - Added `scenes` and `contradictions` entries to `viewConfig` with proper icons and colors
+  - Added state: `scenes`, `contradictions`, `findingContradictions`
+  - Updated `loadData` to fetch scenes and contradictions via `scenesApi.list()` and `contradictionsApi.list()`
+  - Added scenes view UI:
+    - Scene cards with title, summary (line-clamp-2), participants badges, location badge, conflict badge
+    - What-changed badge (amber), scene-function badge (violet) with Russian labels
+    - Chapter reference with highlight when matching current chapter
+    - Empty state with helpful Russian text
+  - Added contradictions view UI:
+    - "Найти противоречия" amber button calling `aiApi.findContradictions()` with loading spinner
+    - Contradiction cards with description, type badge (8 types, color-coded), severity badge (critical=red, warning=amber, info=blue)
+    - Clickable status badge cycling through open→acknowledged→resolved→ignored
+    - Chapter IDs shown as badges with current chapter highlight
+    - Delete button on hover
+    - Empty state with AlertTriangle icon and helpful text
+  - Added `handleContradictionStatus` handler for status cycling
+  - Added `handleFindContradictions` handler with loading state
+  - Added `handleDeleteContradiction` handler
+  - Added label maps: `contradictionTypeLabels`, `contradictionTypeColors`, `severityColors`, `severityLabels`, `contradictionStatusColors`, `contradictionStatusLabels`, `sceneFunctionLabels`
+- All existing functionality (chapters, characters, locations, plotlines, conflicts) preserved unchanged
+- Store `SidebarView` type already included `scenes` and `contradictions` — no changes needed
+- Lint passes clean
+
+Stage Summary:
+- Sidebar now supports 7 entity types: chapters, characters, locations, plotlines, conflicts, scenes, contradictions
+- Scenes view shows dramaturgical info (function, what-changed, participants, location, conflict)
+- Contradictions view has AI-powered "Найти противоречия" button and interactive status cycling
+- All UI in Russian with proper color coding by type/severity
+
+---
+Task ID: 4
+Agent: Main orchestrator
+Task: Scene extraction, Contradiction engine, Council mode, LLM settings, Critique system
+
+Work Log:
+- Updated Prisma schema: enriched Scene model (participants, location, conflict, sceneFunction, whatChanged, pov, source), added Fact, Contradiction, Critique models, added LLM settings to Project (llmApiBase, llmApiToken, llmModel)
+- Ran db:push successfully
+- Updated types.ts with new interfaces (Fact, Contradiction, Critique, CouncilResult, ExtractedScene, ExtractedFact) and extended SidebarView
+- Updated api.ts with new API methods (factsApi, contradictionsApi, critiquesApi, scenesApi, aiApi.findContradictions, aiApi.councilAnalysis)
+- Updated extract route to also extract scenes and facts (Step 4 & 5)
+- Subagents created all backend routes (contradictions, council, CRUD for facts/contradictions/critiques/scenes)
+- Subagents updated sidebar (scenes + contradictions views) and editorial board (council mode + LLM settings dialog)
+- Main page updated with "Найти противоречия" button, LLM settings gear icon, contradiction count in stats
+- Lint passes clean, dev server running and compiling successfully
+
+Stage Summary:
+- Scene extraction: AI breaks chapters into dramaturgical units with participants, location, conflict, function, what-changed, POV
+- Contradiction engine: "Покажи, где мой роман врёт сам себе" — 8 types of contradictions detected by LLM (factual, chronological, motivational, psychological, world, plot, style, editorial)
+- Council mode: Multi-agent debate (Писатель+Критик+Фанат→Арбитр) with animated progress, 3-tab results (debate/decision/critiques), actionable critique decisions
+- LLM settings: Per-project API configuration (base URL, token, model)
+- Critique system: Structured critiques with severity, category, author decisions (accept/reject/postpone)
+- Facts: Key assertions about world and characters with confidence and type tracking

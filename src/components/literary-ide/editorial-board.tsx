@@ -1,9 +1,9 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useAppStore } from '@/lib/store';
-import { aiApi, editorialModesApi } from '@/lib/api';
-import type { EditorialModeConfig } from '@/lib/types';
+import { aiApi, editorialModesApi, critiquesApi } from '@/lib/api';
+import type { EditorialModeConfig, CouncilResult, Critique } from '@/lib/types';
 import {
   Loader2,
   PanelRightClose,
@@ -14,6 +14,17 @@ import {
   Trash2,
   Settings2,
   X,
+  Users,
+  Pen,
+  Swords,
+  Heart,
+  Theater,
+  Brain,
+  CheckCircle2,
+  XCircle,
+  Clock,
+  Flame,
+  ChevronRight,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -21,6 +32,10 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Progress } from '@/components/ui/progress';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Select,
   SelectContent,
@@ -33,6 +48,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
 } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -58,10 +74,42 @@ const COLOR_OPTIONS = [
   { label: 'Зелёный', color: 'text-emerald-600', bg: 'bg-emerald-500/10' },
 ];
 
+// Council agents config
+const COUNCIL_AGENTS = [
+  { id: 'writer', name: 'Писатель', icon: 'Pen', color: 'text-emerald-600', bg: 'bg-emerald-500/10' },
+  { id: 'critic', name: 'Критик', icon: 'Swords', color: 'text-red-600', bg: 'bg-red-500/10' },
+  { id: 'fan', name: 'Фанат', icon: 'Heart', color: 'text-pink-600', bg: 'bg-pink-500/10' },
+  { id: 'dramatist', name: 'Драматург', icon: 'Theater', color: 'text-violet-600', bg: 'bg-violet-500/10' },
+  { id: 'psychologist', name: 'Психолог', icon: 'Brain', color: 'text-sky-600', bg: 'bg-sky-500/10' },
+];
+
+const COUNCIL_STAGES = [
+  { label: 'Агенты анализируют...', progress: 33 },
+  { label: 'Агенты спорят...', progress: 66 },
+  { label: 'Арбитр выносит решение...', progress: 95 },
+];
+
 function DynamicIcon({ name, className }: { name: string; className?: string }) {
   const IconComponent = (LucideIcons as Record<string, React.ComponentType<{ className?: string }>>)[name] || LucideIcons.Sparkles;
   return <IconComponent className={className} />;
 }
+
+// Severity badge config
+const SEVERITY_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
+  critical: { label: 'Критично', color: 'text-red-700 dark:text-red-400', bg: 'bg-red-500/15 border-red-500/30' },
+  warning: { label: 'Внимание', color: 'text-amber-700 dark:text-amber-400', bg: 'bg-amber-500/15 border-amber-500/30' },
+  suggestion: { label: 'Совет', color: 'text-sky-700 dark:text-sky-400', bg: 'bg-sky-500/15 border-sky-500/30' },
+};
+
+// Category label map
+const CATEGORY_LABELS: Record<string, string> = {
+  beauty: 'Красота',
+  conflict: 'Конфликт',
+  motivation: 'Мотивация',
+  value: 'Ценность',
+  consistency: 'Согласованность',
+  other: 'Другое',
+};
 
 interface EditorialBoardProps {
   projectId: string;
@@ -95,6 +143,17 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
     bgClass: 'bg-amber-500/10',
   });
   const [saving, setSaving] = useState(false);
+
+  // Council state
+  const [showCouncilDialog, setShowCouncilDialog] = useState(false);
+  const [councilAgents, setCouncilAgents] = useState<string[]>(['writer', 'critic', 'fan']);
+  const [councilRounds, setCouncilRounds] = useState(2);
+  const [councilRunning, setCouncilRunning] = useState(false);
+  const [councilStage, setCouncilStage] = useState(0);
+  const [councilResult, setCouncilResult] = useState<CouncilResult | null>(null);
+  const [councilCritiques, setCouncilCritiques] = useState<Critique[]>([]);
+  const [councilTab, setCouncilTab] = useState('debate');
+  const stageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Load editorial modes from DB
   const loadModes = useCallback(async () => {
@@ -145,6 +204,94 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
       setIsAnalyzing(false);
     }
   }, [chapterId, projectId, setActiveEditorialMode, setIsAnalyzing]);
+
+  // Council launch
+  const launchCouncil = useCallback(async () => {
+    if (!chapterId) {
+      toast.error('Сначала выберите главу для анализа');
+      return;
+    }
+    if (councilAgents.length < 2) {
+      toast.error('Выберите минимум 2 агента для совета');
+      return;
+    }
+    setShowCouncilDialog(false);
+    setCouncilRunning(true);
+    setCouncilResult(null);
+    setCouncilCritiques([]);
+    setCouncilStage(0);
+    setCouncilTab('debate');
+    setIsAnalyzing(true);
+
+    // Simulate progress stages
+    const advanceStage = (stage: number) => {
+      if (stage < COUNCIL_STAGES.length - 1) {
+        stageTimerRef.current = setTimeout(() => {
+          setCouncilStage(stage + 1);
+          advanceStage(stage + 1);
+        }, 5000 + Math.random() * 4000);
+      }
+    };
+    advanceStage(0);
+
+    try {
+      const result = await aiApi.councilAnalysis({
+        projectId,
+        chapterId,
+        agents: councilAgents,
+        rounds: councilRounds,
+      });
+      setCouncilResult(result);
+      setCouncilStage(2);
+
+      // Load saved critiques from DB
+      try {
+        const dbCritiques = await critiquesApi.list(projectId, chapterId);
+        setCouncilCritiques(dbCritiques);
+      } catch {
+        // Critiques may not load, that's ok
+      }
+
+      toast.success('Совет завершён! Решение готово.');
+    } catch (err) {
+      console.error('Council failed:', err);
+      const message = err instanceof Error ? err.message : 'Ошибка совета';
+      toast.error(message);
+    } finally {
+      if (stageTimerRef.current) clearTimeout(stageTimerRef.current);
+      setCouncilRunning(false);
+      setIsAnalyzing(false);
+    }
+  }, [chapterId, projectId, councilAgents, councilRounds, setIsAnalyzing]);
+
+  // Cleanup timer on unmount
+  useEffect(() => {
+    return () => {
+      if (stageTimerRef.current) clearTimeout(stageTimerRef.current);
+    };
+  }, []);
+
+  // Toggle agent selection
+  const toggleAgent = (agentId: string) => {
+    setCouncilAgents((prev) =>
+      prev.includes(agentId) ? prev.filter((a) => a !== agentId) : [...prev, agentId]
+    );
+  };
+
+  // Handle critique decision
+  const handleCritiqueDecision = async (critiqueId: string, decision: 'accepted' | 'rejected' | 'postponed') => {
+    try {
+      await critiquesApi.update(critiqueId, { authorDecision: decision });
+      setCouncilCritiques((prev) =>
+        prev.map((c) => (c.id === critiqueId ? { ...c, authorDecision: decision } : c))
+      );
+      const labels: Record<string, string> = { accepted: 'принято', rejected: 'отклонено', postponed: 'отложено' };
+      toast.success(`Замечание ${labels[decision]}`);
+    } catch (err) {
+      console.error('Failed to update critique:', err);
+      toast.error('Не удалось обновить замечание');
+    }
+  };
 
   const handleCreateMode = async () => {
     if (!editForm.name.trim() || !editForm.systemPrompt.trim()) {
@@ -240,6 +387,13 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
     setShowCreateDialog(true);
   };
 
+  // Clear council results when chapter changes
+  useEffect(() => {
+    setCouncilResult(null);
+    setCouncilCritiques([]);
+    setCouncilRunning(false);
+  }, [chapterId]);
+
   if (!rightPanelOpen) {
     return (
       <div className="w-12 border-l border-border bg-card flex flex-col items-center py-3 gap-1 shrink-0">
@@ -267,6 +421,19 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
             <DynamicIcon name={mode.icon} className={cn('w-4 h-4', mode.color)} />
           </Button>
         ))}
+        {/* Council icon in collapsed sidebar */}
+        <Button
+          variant="ghost"
+          size="icon"
+          className={cn('h-9 w-9', councilResult && 'bg-violet-500/10')}
+          onClick={() => {
+            setRightPanelOpen(true);
+          }}
+          disabled={isAnalyzing && !councilRunning}
+          title="Совет"
+        >
+          <Users className={cn('w-4 h-4', councilResult ? 'text-violet-600' : 'text-muted-foreground')} />
+        </Button>
       </div>
     );
   }
@@ -357,104 +524,437 @@ export function EditorialBoard({ projectId, chapterId }: EditorialBoardProps) {
         )}
       </div>
 
+      {/* Council Launch Button */}
+      <div className="px-3 py-2 border-b border-border bg-gradient-to-r from-violet-500/5 to-amber-500/5">
+        <Button
+          className="w-full gap-2 bg-gradient-to-r from-violet-600 to-amber-600 hover:from-violet-700 hover:to-amber-700 text-white border-0 shadow-md"
+          onClick={() => setShowCouncilDialog(true)}
+          disabled={isAnalyzing}
+        >
+          <Users className="w-4 h-4" />
+          Запустить совет
+        </Button>
+        <p className="text-[10px] text-muted-foreground mt-1.5 text-center">
+          Мультиагентный анализ с дебатами и арбитражем
+        </p>
+      </div>
+
       {/* Analysis Content */}
       <ScrollArea className="flex-1">
         <div className="p-4">
-          {!chapterId ? (
-            <div className="text-center py-8">
-              <MessageSquare className="w-8 h-8 mx-auto mb-3 text-muted-foreground/30" />
-              <p className="text-sm text-muted-foreground">Выберите главу для анализа</p>
+          {/* Council Running Progress */}
+          {councilRunning && (
+            <div className="mb-4 p-4 rounded-xl border border-violet-500/30 bg-gradient-to-br from-violet-500/5 to-amber-500/5">
+              <div className="flex items-center gap-2 mb-3">
+                <div className="relative">
+                  <Flame className="w-5 h-5 text-violet-600 animate-pulse" />
+                </div>
+                <h3 className="text-sm font-semibold text-violet-700 dark:text-violet-400">
+                  Совет работает
+                </h3>
+              </div>
+              <Progress value={COUNCIL_STAGES[councilStage].progress} className="h-2 mb-2" />
+              <div className="space-y-1.5">
+                {COUNCIL_STAGES.map((stage, i) => (
+                  <div
+                    key={i}
+                    className={cn(
+                      'flex items-center gap-2 text-xs transition-all duration-500',
+                      i < councilStage && 'text-muted-foreground',
+                      i === councilStage && 'text-violet-700 dark:text-violet-400 font-medium',
+                      i > councilStage && 'text-muted-foreground/50'
+                    )}
+                  >
+                    {i < councilStage ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                    ) : i === councilStage ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    {stage.label}
+                  </div>
+                ))}
+              </div>
+              {/* Agent avatars */}
+              <div className="flex items-center gap-1.5 mt-3 pt-2 border-t border-violet-500/20">
+                {councilAgents.map((agentId) => {
+                  const agent = COUNCIL_AGENTS.find((a) => a.id === agentId);
+                  if (!agent) return null;
+                  return (
+                    <div key={agentId} className={cn('p-1 rounded-md', agent.bg)} title={agent.name}>
+                      <DynamicIcon name={agent.icon} className={cn('w-3.5 h-3.5', agent.color)} />
+                    </div>
+                  );
+                })}
+                <span className="text-[10px] text-muted-foreground ml-1">
+                  {councilRounds} {councilRounds === 1 ? 'раунд' : 'раунда'}
+                </span>
+              </div>
             </div>
-          ) : (
-            <>
-              {/* Run Button */}
-              <Button
-                className={cn(
-                  'w-full mb-4 gap-2',
-                  activeMode
-                    ? `${activeMode.bgClass} ${activeMode.color} border-current hover:opacity-80`
-                    : 'bg-amber-600 hover:bg-amber-700 text-white'
-                )}
-                variant="outline"
-                onClick={() => activeMode && runAnalysis(activeMode)}
-                disabled={isAnalyzing || !activeMode}
-              >
-                {isAnalyzing ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Анализирую...
-                  </>
-                ) : (
-                  <>
-                    {activeMode && <DynamicIcon name={activeMode.icon} className="w-4 h-4" />}
-                    Запустить анализ
-                  </>
-                )}
-              </Button>
+          )}
 
-              {/* Result */}
-              {analysis && activeMode && (
-                <div className="prose prose-sm dark:prose-invert max-w-none">
-                  <div className="flex items-center gap-2 mb-3">
-                    <Badge variant="outline" className={cn('text-[10px] px-1.5', activeMode.color)}>
-                      {activeMode.name}
-                    </Badge>
-                    <span className="text-[10px] text-muted-foreground">
-                      {new Date(analysis.createdAt).toLocaleTimeString('ru-RU')}
-                    </span>
-                  </div>
-                  <div className="text-sm leading-relaxed">
-                    <ReactMarkdown>{analysis.content}</ReactMarkdown>
-                  </div>
-                </div>
-              )}
+          {/* Council Results */}
+          {councilResult && !councilRunning && (
+            <div className="mb-4">
+              <Tabs value={councilTab} onValueChange={setCouncilTab}>
+                <TabsList className="w-full">
+                  <TabsTrigger value="debate" className="flex-1 text-xs">
+                    <Swords className="w-3 h-3" />
+                    Спор
+                  </TabsTrigger>
+                  <TabsTrigger value="arbiter" className="flex-1 text-xs">
+                    <Flame className="w-3 h-3" />
+                    Решение
+                  </TabsTrigger>
+                  <TabsTrigger value="critiques" className="flex-1 text-xs">
+                    <MessageSquare className="w-3 h-3" />
+                    Замечания
+                    {councilCritiques.length > 0 && (
+                      <Badge variant="secondary" className="ml-1 h-4 px-1 text-[10px]">
+                        {councilCritiques.length}
+                      </Badge>
+                    )}
+                  </TabsTrigger>
+                </TabsList>
 
-              {!analysis && !isAnalyzing && (
-                <div className="text-center py-4">
-                  <p className="text-sm text-muted-foreground">
-                    Нажмите «Запустить анализ», чтобы получить отзыв редактора
-                  </p>
-                </div>
-              )}
-
-              {/* History */}
-              {history.length > 1 && (
-                <div className="mt-6 pt-4 border-t border-border">
-                  <h3 className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-3">
-                    Предыдущие анализы
-                  </h3>
-                  <div className="space-y-2 max-h-64 overflow-y-auto">
-                    {history.slice(1).map((item, i) => {
-                      const modeConfig = modes.find((m) => m.id === item.mode);
+                {/* Tab 1: Debate */}
+                <TabsContent value="debate" className="mt-3">
+                  <div className="space-y-3">
+                    {councilResult.debate.map((entry, i) => {
+                      const agent = COUNCIL_AGENTS.find((a) => a.id === entry.role || a.name === entry.role);
+                      const agentConfig = agent || COUNCIL_AGENTS.find((a) => a.id === 'writer');
                       return (
-                        <div
-                          key={i}
-                          className="p-2.5 rounded-lg border border-border hover:border-amber-500/30 cursor-pointer transition-colors"
-                          onClick={() => setAnalysis(item)}
-                        >
-                          <div className="flex items-center gap-2 mb-1">
-                            {modeConfig && (
-                              <Badge variant="outline" className={cn('text-[10px] px-1.5', modeConfig.color)}>
-                                {modeConfig.name}
-                              </Badge>
-                            )}
-                            <span className="text-[10px] text-muted-foreground">
-                              {new Date(item.createdAt).toLocaleTimeString('ru-RU')}
-                            </span>
-                          </div>
-                          <p className="text-xs text-muted-foreground line-clamp-2">
-                            {item.content.slice(0, 100)}...
-                          </p>
-                        </div>
+                        <Card key={i} className={cn('border-l-4 py-0', agentConfig?.color?.replace('text-', 'border-') || 'border-l-amber-500')}>
+                          <CardHeader className="py-3 px-3">
+                            <CardTitle className="flex items-center gap-2 text-sm">
+                              <div className={cn('p-1 rounded-md', agentConfig?.bg || 'bg-amber-500/10')}>
+                                <DynamicIcon name={agentConfig?.icon || 'Sparkles'} className={cn('w-4 h-4', agentConfig?.color || 'text-amber-600')} />
+                              </div>
+                              <span className={agentConfig?.color}>{agentConfig?.name || entry.role}</span>
+                            </CardTitle>
+                          </CardHeader>
+                          <CardContent className="px-3 pb-3 pt-0">
+                            <div className="text-sm leading-relaxed prose prose-sm dark:prose-invert max-w-none">
+                              <ReactMarkdown>{entry.stance}</ReactMarkdown>
+                            </div>
+                          </CardContent>
+                        </Card>
                       );
                     })}
                   </div>
+                </TabsContent>
+
+                {/* Tab 2: Arbiter Decision */}
+                <TabsContent value="arbiter" className="mt-3">
+                  <Card className="border-amber-500/30 py-0">
+                    <CardHeader className="py-3 px-3 bg-gradient-to-r from-amber-500/5 to-violet-500/5">
+                      <CardTitle className="flex items-center gap-2 text-sm">
+                        <Flame className="w-4 h-4 text-amber-600" />
+                        <span className="text-amber-700 dark:text-amber-400">Решение арбитра</span>
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="px-3 pb-3 pt-3">
+                      <div className="text-sm leading-relaxed prose prose-sm dark:prose-invert max-w-none">
+                        <ReactMarkdown>{councilResult.arbiterDecision}</ReactMarkdown>
+                      </div>
+                    </CardContent>
+                  </Card>
+                </TabsContent>
+
+                {/* Tab 3: Critiques */}
+                <TabsContent value="critiques" className="mt-3">
+                  {councilCritiques.length === 0 ? (
+                    <div className="text-center py-6">
+                      <MessageSquare className="w-8 h-8 mx-auto mb-2 text-muted-foreground/30" />
+                      <p className="text-sm text-muted-foreground">Замечаний пока нет</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {councilCritiques.map((critique) => {
+                        const severity = SEVERITY_CONFIG[critique.severity] || SEVERITY_CONFIG.suggestion;
+                        const categoryLabel = CATEGORY_LABELS[critique.category] || critique.category;
+                        const isDecided = critique.authorDecision !== 'open';
+
+                        return (
+                          <Card key={critique.id} className={cn('py-0', isDecided && 'opacity-60')}>
+                            <CardHeader className="py-2.5 px-3">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <Badge variant="outline" className={cn('text-[10px] px-1.5 border', severity.bg, severity.color)}>
+                                  {severity.label}
+                                </Badge>
+                                <Badge variant="outline" className="text-[10px] px-1.5">
+                                  {categoryLabel}
+                                </Badge>
+                                {isDecided && (
+                                  <Badge variant="secondary" className={cn(
+                                    'text-[10px] px-1.5',
+                                    critique.authorDecision === 'accepted' && 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+                                    critique.authorDecision === 'rejected' && 'bg-red-500/15 text-red-700 dark:text-red-400',
+                                    critique.authorDecision === 'postponed' && 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
+                                  )}>
+                                    {critique.authorDecision === 'accepted' && '✅ Принято'}
+                                    {critique.authorDecision === 'rejected' && '❌ Отклонено'}
+                                    {critique.authorDecision === 'postponed' && '⏳ Отложено'}
+                                  </Badge>
+                                )}
+                              </div>
+                            </CardHeader>
+                            <CardContent className="px-3 pb-3 pt-0">
+                              <p className="text-sm leading-relaxed mb-3">{critique.content}</p>
+                              {!isDecided && (
+                                <div className="flex gap-1.5">
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 text-[11px] gap-1 border-emerald-500/30 text-emerald-600 hover:bg-emerald-500/10"
+                                    onClick={() => handleCritiqueDecision(critique.id, 'accepted')}
+                                  >
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    Принять
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 text-[11px] gap-1 border-red-500/30 text-red-600 hover:bg-red-500/10"
+                                    onClick={() => handleCritiqueDecision(critique.id, 'rejected')}
+                                  >
+                                    <XCircle className="w-3 h-3" />
+                                    Отклонить
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 text-[11px] gap-1 border-amber-500/30 text-amber-600 hover:bg-amber-500/10"
+                                    onClick={() => handleCritiqueDecision(critique.id, 'postponed')}
+                                  >
+                                    <Clock className="w-3 h-3" />
+                                    Отложить
+                                  </Button>
+                                </div>
+                              )}
+                            </CardContent>
+                          </Card>
+                        );
+                      })}
+                    </div>
+                  )}
+                </TabsContent>
+              </Tabs>
+            </div>
+          )}
+
+          {/* Regular Analysis Section (hidden when council is running or showing results) */}
+          {!councilRunning && !councilResult && (
+            <>
+              {!chapterId ? (
+                <div className="text-center py-8">
+                  <MessageSquare className="w-8 h-8 mx-auto mb-3 text-muted-foreground/30" />
+                  <p className="text-sm text-muted-foreground">Выберите главу для анализа</p>
                 </div>
+              ) : (
+                <>
+                  {/* Run Button */}
+                  <Button
+                    className={cn(
+                      'w-full mb-4 gap-2',
+                      activeMode
+                        ? `${activeMode.bgClass} ${activeMode.color} border-current hover:opacity-80`
+                        : 'bg-amber-600 hover:bg-amber-700 text-white'
+                    )}
+                    variant="outline"
+                    onClick={() => activeMode && runAnalysis(activeMode)}
+                    disabled={isAnalyzing || !activeMode}
+                  >
+                    {isAnalyzing ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Анализирую...
+                      </>
+                    ) : (
+                      <>
+                        {activeMode && <DynamicIcon name={activeMode.icon} className="w-4 h-4" />}
+                        Запустить анализ
+                      </>
+                    )}
+                  </Button>
+
+                  {/* Result */}
+                  {analysis && activeMode && (
+                    <div className="prose prose-sm dark:prose-invert max-w-none">
+                      <div className="flex items-center gap-2 mb-3">
+                        <Badge variant="outline" className={cn('text-[10px] px-1.5', activeMode.color)}>
+                          {activeMode.name}
+                        </Badge>
+                        <span className="text-[10px] text-muted-foreground">
+                          {new Date(analysis.createdAt).toLocaleTimeString('ru-RU')}
+                        </span>
+                      </div>
+                      <div className="text-sm leading-relaxed">
+                        <ReactMarkdown>{analysis.content}</ReactMarkdown>
+                      </div>
+                    </div>
+                  )}
+
+                  {!analysis && !isAnalyzing && (
+                    <div className="text-center py-4">
+                      <p className="text-sm text-muted-foreground">
+                        Нажмите «Запустить анализ», чтобы получить отзыв редактора
+                      </p>
+                    </div>
+                  )}
+
+                  {/* History */}
+                  {history.length > 1 && (
+                    <div className="mt-6 pt-4 border-t border-border">
+                      <h3 className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-3">
+                        Предыдущие анализы
+                      </h3>
+                      <div className="space-y-2 max-h-64 overflow-y-auto">
+                        {history.slice(1).map((item, i) => {
+                          const modeConfig = modes.find((m) => m.id === item.mode);
+                          return (
+                            <div
+                              key={i}
+                              className="p-2.5 rounded-lg border border-border hover:border-amber-500/30 cursor-pointer transition-colors"
+                              onClick={() => setAnalysis(item)}
+                            >
+                              <div className="flex items-center gap-2 mb-1">
+                                {modeConfig && (
+                                  <Badge variant="outline" className={cn('text-[10px] px-1.5', modeConfig.color)}>
+                                    {modeConfig.name}
+                                  </Badge>
+                                )}
+                                <span className="text-[10px] text-muted-foreground">
+                                  {new Date(item.createdAt).toLocaleTimeString('ru-RU')}
+                                </span>
+                              </div>
+                              <p className="text-xs text-muted-foreground line-clamp-2">
+                                {item.content.slice(0, 100)}...
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </>
           )}
+
+          {/* Dismiss council results button */}
+          {councilResult && !councilRunning && (
+            <div className="mt-4 pt-3 border-t border-border">
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full text-xs"
+                onClick={() => {
+                  setCouncilResult(null);
+                  setCouncilCritiques([]);
+                }}
+              >
+                <X className="w-3 h-3 mr-1.5" />
+                Закрыть результаты совета
+              </Button>
+            </div>
+          )}
         </div>
       </ScrollArea>
+
+      {/* Council Configuration Dialog */}
+      <Dialog open={showCouncilDialog} onOpenChange={(open) => { if (!open) setShowCouncilDialog(false); }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Users className="w-5 h-5 text-violet-600" />
+              Настроить совет
+            </DialogTitle>
+            <DialogDescription>
+              Выберите агентов и количество раундов дебатов для мультиагентного анализа
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-5 mt-4">
+            {/* Agent Selection */}
+            <div>
+              <Label className="text-sm font-medium mb-3 block">Участники совета</Label>
+              <div className="space-y-2">
+                {COUNCIL_AGENTS.map((agent) => {
+                  const isSelected = councilAgents.includes(agent.id);
+                  return (
+                    <div
+                      key={agent.id}
+                      className={cn(
+                        'flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-all',
+                        isSelected
+                          ? cn(agent.bg, 'border-current', agent.color.replace('text-', 'border-'))
+                          : 'border-border hover:border-violet-500/30'
+                      )}
+                      onClick={() => toggleAgent(agent.id)}
+                    >
+                      <Checkbox
+                        checked={isSelected}
+                        onCheckedChange={() => toggleAgent(agent.id)}
+                      />
+                      <div className={cn('p-1.5 rounded-md', agent.bg)}>
+                        <DynamicIcon name={agent.icon} className={cn('w-4 h-4', agent.color)} />
+                      </div>
+                      <div className="flex-1">
+                        <p className={cn('text-sm font-medium', isSelected ? agent.color : '')}>{agent.name}</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {councilAgents.length < 2 && (
+                <p className="text-xs text-amber-600 mt-2">Выберите минимум 2 агента</p>
+              )}
+            </div>
+
+            {/* Rounds Selection */}
+            <div>
+              <Label className="text-sm font-medium mb-2 block">Раунды дебатов</Label>
+              <Select value={String(councilRounds)} onValueChange={(v) => setCouncilRounds(Number(v))}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="1">1 раунд — быстро</SelectItem>
+                  <SelectItem value="2">2 раунда — сбалансированно</SelectItem>
+                  <SelectItem value="3">3 раунда — глубоко</SelectItem>
+                </SelectContent>
+              </Select>
+              <p className="text-[10px] text-muted-foreground mt-1">
+                Больше раундов — глубже анализ, но дольше ожидание
+              </p>
+            </div>
+
+            {/* Launch Button */}
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => setShowCouncilDialog(false)}
+              >
+                Отмена
+              </Button>
+              <Button
+                className="flex-1 bg-gradient-to-r from-violet-600 to-amber-600 hover:from-violet-700 hover:to-amber-700 text-white border-0"
+                onClick={launchCouncil}
+                disabled={councilAgents.length < 2 || !chapterId}
+              >
+                <Flame className="w-4 h-4 mr-1.5" />
+                Запустить
+              </Button>
+            </div>
+
+            {!chapterId && (
+              <p className="text-xs text-amber-600 text-center">Сначала выберите главу для анализа</p>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Create Mode Dialog */}
       <Dialog open={showCreateDialog} onOpenChange={(open) => { if (!open) setShowCreateDialog(false); }}>

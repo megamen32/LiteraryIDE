@@ -6,7 +6,16 @@ const MAX_CONTENT_CHARS = 12000; // ~3000 tokens - safe limit for AI context
 
 // --- Step 1: Extraction prompt ---
 const EXTRACTION_SYSTEM_PROMPT =
-  "Ты — литературный аналитик. Прочитай текст и извлеки структурированную информацию в формате JSON. Найди: 1) Персонажей (имя, описание, мотивация, черты характера как строка через запятую, роль: protagonist/antagonist/supporting/minor) 2) Локации (название, описание) 3) Сюжетные линии (название, описание, статус: active/resolved/abandoned) 4) Конфликты (описание, тип: internal/external/interpersonal, статус: resolved/unresolved). Все строковые поля должны быть строками, а не массивами. Отвечай ТОЛЬКО валидным JSON: {\"characters\": [...], \"locations\": [...], \"plotLines\": [...], \"conflicts\": [...]}";
+  `Ты — литературный аналитик. Прочитай текст главы и извлеки структурированную информацию в формате JSON. Найди:
+1) Персонажей (имя, описание, мотивация, черты характера как строка через запятую, роль: protagonist/antagonist/supporting/minor)
+2) Локации (название, описание)
+3) Сюжетные линии (название, описание, статус: active/resolved/abandoned)
+4) Конфликты (описание, тип: internal/external/interpersonal, статус: resolved/unresolved)
+5) Сцены — разбей главу на драматургические единицы. Каждая сцена: title (название), summary (краткое содержание), participants (имена персонажей через запятую), location (локация сцены), conflict (конфликт в сцене), sceneFunction (функция сцены в сюжете), whatChanged (что изменилось к концу сцены), pov (от чьего лица ведётся повествование)
+6) Факты — ключевые утверждения о мире и персонажах. Каждый факт: content (содержание), factType (literal/inferred/uncertain), sourceEntityName (имя сущности-источника), sourceEntityType (character/location/plotline/conflict/world), confidence (0.0-1.0)
+
+Все строковые поля должны быть строками, а не массивами. Отвечай ТОЛЬКО валидным JSON:
+{"characters": [...], "locations": [...], "plotLines": [...], "conflicts": [...], "scenes": [...], "facts": [...]}`;
 
 // --- Step 2: Merge + Relationships prompt ---
 const MERGE_RELATIONSHIPS_SYSTEM_PROMPT = `Ты — литературный редактор, который умеет интеллектуально сливать данные. Тебе даны:
@@ -75,11 +84,32 @@ interface ExtractedConflict {
   status?: string;
 }
 
+interface ExtractedScene {
+  title: string;
+  summary?: string;
+  participants?: string;
+  location?: string;
+  conflict?: string;
+  sceneFunction?: string;
+  whatChanged?: string;
+  pov?: string;
+}
+
+interface ExtractedFact {
+  content: string;
+  factType?: string;
+  sourceEntityName?: string;
+  sourceEntityType?: string;
+  confidence?: number;
+}
+
 interface ExtractionResult {
   characters?: ExtractedCharacter[];
   locations?: ExtractedLocation[];
   plotLines?: ExtractedPlotLine[];
   conflicts?: ExtractedConflict[];
+  scenes?: ExtractedScene[];
+  facts?: ExtractedFact[];
 }
 
 interface MergeAction {
@@ -733,6 +763,93 @@ ${allEntities.join("\n")}
       }
     }
 
+    // ===== STEP 4: Create scenes for this chapter =====
+    // Delete old AI-sourced scenes for this chapter
+    await db.scene.deleteMany({
+      where: { chapterId, source: "ai" },
+    });
+
+    const resultScenes: Record<string, unknown>[] = [];
+    if (extracted.scenes && Array.isArray(extracted.scenes)) {
+      for (let i = 0; i < extracted.scenes.length; i++) {
+        const scene = extracted.scenes[i];
+        const title = toStr(scene.title);
+        if (!title) continue;
+        try {
+          const created = await db.scene.create({
+            data: {
+              title,
+              summary: toStr(scene.summary),
+              order: i,
+              participants: toStr(scene.participants),
+              location: toStr(scene.location),
+              conflict: toStr(scene.conflict),
+              sceneFunction: toStr(scene.sceneFunction),
+              whatChanged: toStr(scene.whatChanged),
+              pov: toStr(scene.pov),
+              source: "ai",
+              chapterId,
+            },
+          });
+          resultScenes.push(created);
+        } catch (err) {
+          console.error("Failed to create scene:", err);
+        }
+      }
+    }
+
+    // ===== STEP 5: Create facts =====
+    // Build name→id map for entity resolution
+    const allCharsMap = new Map<string, string>();
+    const allLocsMap = new Map<string, string>();
+    const allPlotsMap = new Map<string, string>();
+    const allConfsMap = new Map<string, string>();
+    (await db.character.findMany({ where: { projectId } })).forEach((c) => allCharsMap.set(c.name.toLowerCase(), c.id));
+    (await db.location.findMany({ where: { projectId } })).forEach((l) => allLocsMap.set(l.name.toLowerCase(), l.id));
+    (await db.plotLine.findMany({ where: { projectId } })).forEach((p) => allPlotsMap.set(p.name.toLowerCase(), p.id));
+    (await db.conflict.findMany({ where: { projectId } })).forEach((c) => allConfsMap.set(c.description.toLowerCase().slice(0, 40), c.id));
+
+    const resultFacts: Record<string, unknown>[] = [];
+    if (extracted.facts && Array.isArray(extracted.facts)) {
+      for (const fact of extracted.facts) {
+        const content = toStr(fact.content);
+        if (!content) continue;
+        try {
+          // Resolve sourceEntityName to ID
+          let sourceEntityId = "";
+          const entityType = toStr(fact.sourceEntityType) || "character";
+          const entityName = toStr(fact.sourceEntityName).toLowerCase();
+
+          if (entityName) {
+            if (entityType === "character") sourceEntityId = allCharsMap.get(entityName) || "";
+            else if (entityType === "location") sourceEntityId = allLocsMap.get(entityName) || "";
+            else if (entityType === "plotline") sourceEntityId = allPlotsMap.get(entityName) || "";
+            else if (entityType === "conflict") sourceEntityId = allConfsMap.get(entityName) || "";
+          }
+
+          const validFactTypes = ["literal", "inferred", "metaphorical", "uncertain", "author_confirmed"];
+          const factType = validFactTypes.includes(toStr(fact.factType)) ? toStr(fact.factType) : "inferred";
+          const confidence = typeof fact.confidence === "number" ? Math.min(1, Math.max(0, fact.confidence)) : 0.5;
+
+          const created = await db.fact.create({
+            data: {
+              content,
+              factType,
+              sourceEntityId,
+              sourceEntityType: entityType,
+              confidence,
+              chapterId,
+              source: "ai",
+              projectId,
+            },
+          });
+          resultFacts.push(created);
+        } catch (err) {
+          console.error("Failed to create fact:", err);
+        }
+      }
+    }
+
     // Save the extraction analysis result
     await db.analysisResult.create({
       data: {
@@ -748,6 +865,8 @@ ${allEntities.join("\n")}
       locations: resultLocations,
       plotLines: resultPlotLines,
       conflicts: resultConflicts,
+      scenes: resultScenes,
+      facts: resultFacts,
       truncated: wasTruncated,
       merged: mergedCount,
     }, { status: 201 });

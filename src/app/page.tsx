@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useRef } from 'react';
 import { useAppStore } from '@/lib/store';
-import { projectsApi, importExportApi } from '@/lib/api';
+import { projectsApi, importExportApi, aiApi } from '@/lib/api';
 import type { Project, SidebarView, Character, Location, PlotLine, Conflict } from '@/lib/types';
 import { ProjectSelector } from '@/components/literary-ide/project-selector';
 import { Sidebar } from '@/components/literary-ide/sidebar';
@@ -11,6 +11,7 @@ import { EditorialBoard } from '@/components/literary-ide/editorial-board';
 import { NewEntityDialogs } from '@/components/literary-ide/new-entity-dialogs';
 import { EntityEditDialogs } from '@/components/literary-ide/entity-edit-dialogs';
 import { NovelMap } from '@/components/literary-ide/novel-map';
+import { LlmSettingsDialog } from '@/components/literary-ide/llm-settings-dialog';
 import { Button } from '@/components/ui/button';
 import {
   ArrowLeft,
@@ -25,6 +26,8 @@ import {
   Download,
   Upload,
   Loader2,
+  Settings,
+  AlertTriangle,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
@@ -45,8 +48,11 @@ export default function HomePage() {
   const [editEntity, setEditEntity] = useState<Character | Location | PlotLine | Conflict | null>(null);
   const [loadingProject, setLoadingProject] = useState(false);
   const [showMap, setShowMap] = useState(false);
+  const [showLlmSettings, setShowLlmSettings] = useState(false);
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [findingContradictions, setFindingContradictions] = useState(false);
+  const [contradictionsCount, setContradictionsCount] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const prevProjectIdRef = useRef<string | null>(null);
 
@@ -55,6 +61,7 @@ export default function HomePage() {
     try {
       const data = await projectsApi.get(projectId);
       setProject(data);
+      setContradictionsCount(data.contradictions?.length ?? 0);
     } catch (err) {
       console.error('Failed to load project:', err);
       setCurrentProjectId(null);
@@ -70,6 +77,7 @@ export default function HomePage() {
       loadProject(currentProjectId);
     } else {
       setProject(null);
+      setContradictionsCount(0);
     }
   }
 
@@ -136,6 +144,32 @@ export default function HomePage() {
     }
   };
 
+  const handleFindContradictions = async () => {
+    if (!currentProjectId) return;
+
+    setFindingContradictions(true);
+    try {
+      const result = await aiApi.findContradictions({ projectId: currentProjectId });
+      const count = result.contradictions?.length ?? 0;
+      setContradictionsCount(count);
+      if (count > 0) {
+        toast.success(`Найдено противоречий: ${count}`, {
+          description: 'Проверьте раздел противоречий на боковой панели',
+        });
+      } else {
+        toast.success('Противоречий не найдено!', {
+          description: 'Ваш текст выглядит согласованным',
+        });
+      }
+      refreshSidebar();
+    } catch (err) {
+      console.error('Find contradictions failed:', err);
+      toast.error(err instanceof Error ? err.message : 'Ошибка поиска противоречий');
+    } finally {
+      setFindingContradictions(false);
+    }
+  };
+
   // No project selected - show project selector
   if (!currentProjectId) {
     return <ProjectSelector />;
@@ -187,10 +221,40 @@ export default function HomePage() {
           <span className="flex items-center gap-1"><Users className="w-3 h-3" />{totalCharacters}</span>
           <span className="flex items-center gap-1"><MapPin className="w-3 h-3" />{totalLocations}</span>
           <span className="flex items-center gap-1"><Swords className="w-3 h-3" />{totalConflicts}</span>
+          {contradictionsCount > 0 && (
+            <span className="flex items-center gap-1 text-orange-600"><AlertTriangle className="w-3 h-3" />{contradictionsCount}</span>
+          )}
         </div>
 
         <div className="flex-1" />
         <div className="flex items-center gap-1.5">
+          {/* Find Contradictions */}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1.5 text-xs border-orange-500/30 text-orange-600 hover:bg-orange-500/10 hover:text-orange-700"
+            onClick={handleFindContradictions}
+            disabled={findingContradictions}
+          >
+            {findingContradictions ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <AlertTriangle className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden sm:inline">Найти противоречия</span>
+          </Button>
+
+          {/* LLM Settings */}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8"
+            onClick={() => setShowLlmSettings(true)}
+            title="Настройки LLM"
+          >
+            <Settings className="w-4 h-4" />
+          </Button>
+
           {/* Import */}
           <Button
             variant="outline"
@@ -294,6 +358,15 @@ export default function HomePage() {
         projectId={currentProjectId}
         open={showMap}
         onClose={() => setShowMap(false)}
+      />
+
+      {/* LLM Settings Dialog */}
+      <LlmSettingsDialog
+        projectId={currentProjectId}
+        project={project}
+        open={showLlmSettings}
+        onOpenChange={setShowLlmSettings}
+        onSaved={refreshSidebar}
       />
     </div>
   );

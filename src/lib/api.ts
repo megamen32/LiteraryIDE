@@ -1,4 +1,4 @@
-import type { Project, Chapter, Character, Location, PlotLine, Conflict, AnalysisResult, EditorialMode, EditorialModeConfig, EntityRelation, ExtractedData } from './types';
+import type { Project, Chapter, Character, Location, PlotLine, Conflict, Scene, AnalysisResult, EditorialMode, EditorialModeConfig, EntityRelation, Fact, Contradiction, Critique, ExtractedData, CouncilResult } from './types';
 
 const API_BASE = '/api';
 
@@ -98,12 +98,47 @@ export const relationsApi = {
   list: (projectId: string) => fetchAPI<EntityRelation[]>(`/projects/${projectId}/relations`),
 };
 
+// Facts
+export const factsApi = {
+  list: (projectId: string) => fetchAPI<Fact[]>(`/projects/${projectId}/facts`),
+  update: (id: string, data: Partial<Fact>) =>
+    fetchAPI<Fact>(`/facts/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  delete: (id: string) =>
+    fetchAPI<void>(`/facts/${id}`, { method: 'DELETE' }),
+};
+
+// Contradictions
+export const contradictionsApi = {
+  list: (projectId: string) => fetchAPI<Contradiction[]>(`/projects/${projectId}/contradictions`),
+  update: (id: string, data: Partial<Contradiction>) =>
+    fetchAPI<Contradiction>(`/contradictions/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  delete: (id: string) =>
+    fetchAPI<void>(`/contradictions/${id}`, { method: 'DELETE' }),
+};
+
+// Scenes
+export const scenesApi = {
+  list: (projectId: string) => fetchAPI<Scene[]>(`/projects/${projectId}/scenes`),
+};
+
+// Critiques
+export const critiquesApi = {
+  list: (projectId: string, chapterId?: string) =>
+    fetchAPI<Critique[]>(`/projects/${projectId}/critiques${chapterId ? `?chapterId=${chapterId}` : ''}`),
+  update: (id: string, data: Partial<Critique>) =>
+    fetchAPI<Critique>(`/critiques/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+};
+
 // AI
 export const aiApi = {
   analyze: (data: { projectId: string; chapterId?: string; mode: EditorialMode; systemPrompt?: string }) =>
     fetchAPI<AnalysisResult>('/ai/analyze', { method: 'POST', body: JSON.stringify(data) }),
   extract: (data: { projectId: string; chapterId: string }) =>
     fetchAPI<ExtractedData>('/ai/extract', { method: 'POST', body: JSON.stringify(data) }),
+  findContradictions: (data: { projectId: string }) =>
+    fetchAPI<{ contradictions: Contradiction[]; facts: Fact[] }>('/ai/contradictions', { method: 'POST', body: JSON.stringify(data) }),
+  councilAnalysis: (data: { projectId: string; chapterId: string; agents?: string[]; rounds?: number }) =>
+    fetchAPI<CouncilResult>('/ai/council', { method: 'POST', body: JSON.stringify(data) }),
 };
 
 // Import/Export

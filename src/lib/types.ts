@@ -3,6 +3,9 @@ export interface Project {
   title: string;
   description: string;
   genre: string;
+  llmApiBase: string;
+  llmApiToken: string;
+  llmModel: string;
   createdAt: string;
   updatedAt: string;
   chapters?: Chapter[];
@@ -13,6 +16,9 @@ export interface Project {
   analyses?: AnalysisResult[];
   editorialModes?: EditorialModeConfig[];
   entityRelations?: EntityRelation[];
+  facts?: Fact[];
+  contradictions?: Contradiction[];
+  critiques?: Critique[];
 }
 
 export interface Chapter {
@@ -70,6 +76,13 @@ export interface Scene {
   title: string;
   summary: string;
   order: number;
+  participants: string;
+  location: string;
+  conflict: string;
+  sceneFunction: string;
+  whatChanged: string;
+  pov: string;
+  source: "author" | "ai";
 }
 
 export interface Conflict {
@@ -124,6 +137,49 @@ export interface EntityRelation {
   updatedAt: string;
 }
 
+export interface Fact {
+  id: string;
+  projectId: string;
+  content: string;
+  factType: string; // literal, inferred, metaphorical, uncertain, author_confirmed
+  sourceEntityId: string;
+  sourceEntityType: string;
+  confidence: number;
+  chapterId: string | null;
+  source: "author" | "ai";
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Contradiction {
+  id: string;
+  projectId: string;
+  description: string;
+  type: string; // factual, chronological, motivational, psychological, world, plot, style, editorial
+  severity: string; // critical, warning, info
+  status: string; // open, acknowledged, resolved, ignored
+  entityIds: string;
+  chapterIds: string;
+  source: "author" | "ai";
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Critique {
+  id: string;
+  projectId: string;
+  chapterId: string | null;
+  content: string;
+  severity: string; // critical, warning, suggestion
+  category: string; // beauty, conflict, motivation, value, consistency, other
+  agentMode: string;
+  authorDecision: string; // open, accepted, rejected, postponed
+  authorComment: string;
+  source: "author" | "ai";
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ExtractedData {
   characters: Array<{
     name: string;
@@ -146,8 +202,38 @@ export interface ExtractedData {
     type: string;
     status: string;
   }>;
+  scenes?: Array<{
+    title: string;
+    summary: string;
+    participants: string;
+    location: string;
+    conflict: string;
+    sceneFunction: string;
+    whatChanged: string;
+    pov: string;
+  }>;
+  facts?: Array<{
+    content: string;
+    factType: string;
+    sourceEntityId: string;
+    sourceEntityType: string;
+    confidence: number;
+  }>;
   truncated?: boolean;
   merged?: number;
 }
 
-export type SidebarView = 'chapters' | 'characters' | 'locations' | 'plotlines' | 'conflicts';
+export interface CouncilResult {
+  debate: Array<{
+    role: string;
+    stance: string;
+  }>;
+  arbiterDecision: string;
+  critiques: Array<{
+    content: string;
+    severity: string;
+    category: string;
+  }>;
+}
+
+export type SidebarView = 'chapters' | 'characters' | 'locations' | 'plotlines' | 'conflicts' | 'scenes' | 'contradictions';

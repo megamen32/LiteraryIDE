@@ -2,20 +2,23 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useAppStore } from '@/lib/store';
-import { chaptersApi, charactersApi, locationsApi, plotLinesApi, conflictsApi } from '@/lib/api';
-import type { Chapter, Character, Location, PlotLine, Conflict, SidebarView } from '@/lib/types';
+import { chaptersApi, charactersApi, locationsApi, plotLinesApi, conflictsApi, scenesApi, contradictionsApi, aiApi } from '@/lib/api';
+import type { Chapter, Character, Location, PlotLine, Conflict, Scene, Contradiction, SidebarView } from '@/lib/types';
 import {
   BookOpen,
   Users,
   MapPin,
   GitBranch,
   Swords,
+  Clapperboard,
+  AlertTriangle,
   Plus,
   FileText,
   ChevronRight,
   Loader2,
   Trash2,
   Pencil,
+  Search,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -28,6 +31,8 @@ const viewConfig: Record<SidebarView, { icon: typeof BookOpen; label: string; co
   locations: { icon: MapPin, label: 'Локации', color: 'text-teal-600' },
   plotlines: { icon: GitBranch, label: 'Сюжетные линии', color: 'text-violet-600' },
   conflicts: { icon: Swords, label: 'Конфликты', color: 'text-red-600' },
+  scenes: { icon: Clapperboard, label: 'Сцены', color: 'text-sky-600' },
+  contradictions: { icon: AlertTriangle, label: 'Противоречия', color: 'text-orange-600' },
 };
 
 interface SidebarProps {
@@ -51,23 +56,30 @@ export function Sidebar({ projectId, onAddEntity, onEditEntity }: SidebarProps) 
   const [locations, setLocations] = useState<Location[]>([]);
   const [plotLines, setPlotLines] = useState<PlotLine[]>([]);
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
+  const [scenes, setScenes] = useState<Scene[]>([]);
+  const [contradictions, setContradictions] = useState<Contradiction[]>([]);
   const [loading, setLoading] = useState(true);
+  const [findingContradictions, setFindingContradictions] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [ch, chars, locs, plots, con] = await Promise.all([
+      const [ch, chars, locs, plots, con, sc, contra] = await Promise.all([
         chaptersApi.list(projectId),
         charactersApi.list(projectId),
         locationsApi.list(projectId),
         plotLinesApi.list(projectId),
         conflictsApi.list(projectId),
+        scenesApi.list(projectId),
+        contradictionsApi.list(projectId),
       ]);
       setChapters(ch);
       setCharacters(chars);
       setLocations(locs);
       setPlotLines(plots);
       setConflicts(con);
+      setScenes(sc);
+      setContradictions(contra);
     } catch (err) {
       console.error('Failed to load sidebar data:', err);
     } finally {
@@ -130,6 +142,41 @@ export function Sidebar({ projectId, onAddEntity, onEditEntity }: SidebarProps) 
     }
   };
 
+  const handleDeleteContradiction = async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await contradictionsApi.delete(id);
+      setContradictions((prev) => prev.filter((c) => c.id !== id));
+    } catch (err) {
+      console.error('Failed to delete contradiction:', err);
+    }
+  };
+
+  const handleContradictionStatus = async (id: string, currentStatus: string) => {
+    const statusOrder = ['open', 'acknowledged', 'resolved', 'ignored'];
+    const nextIndex = (statusOrder.indexOf(currentStatus) + 1) % statusOrder.length;
+    const nextStatus = statusOrder[nextIndex];
+    try {
+      await contradictionsApi.update(id, { status: nextStatus });
+      setContradictions(prev => prev.map(c => c.id === id ? { ...c, status: nextStatus } : c));
+    } catch (err) {
+      console.error('Failed to update contradiction status:', err);
+    }
+  };
+
+  const handleFindContradictions = async () => {
+    setFindingContradictions(true);
+    try {
+      await aiApi.findContradictions({ projectId });
+      const updated = await contradictionsApi.list(projectId);
+      setContradictions(updated);
+    } catch (err) {
+      console.error('Failed to find contradictions:', err);
+    } finally {
+      setFindingContradictions(false);
+    }
+  };
+
   const roleLabels: Record<string, string> = {
     protagonist: 'Протагонист',
     antagonist: 'Антагонист',
@@ -155,6 +202,67 @@ export function Sidebar({ projectId, onAddEntity, onEditEntity }: SidebarProps) 
     internal: 'Внутренний',
     external: 'Внешний',
     interpersonal: 'Межличностный',
+  };
+
+  const contradictionTypeLabels: Record<string, string> = {
+    factual: 'Фактическое',
+    chronological: 'Хронологическое',
+    motivational: 'Мотивационное',
+    psychological: 'Психологическое',
+    world: 'Мироустройство',
+    plot: 'Сюжетное',
+    style: 'Стилистическое',
+    editorial: 'Редакционное',
+  };
+
+  const contradictionTypeColors: Record<string, string> = {
+    factual: 'bg-red-500/10 text-red-700 dark:text-red-400',
+    chronological: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
+    motivational: 'bg-purple-500/10 text-purple-700 dark:text-purple-400',
+    psychological: 'bg-pink-500/10 text-pink-700 dark:text-pink-400',
+    world: 'bg-teal-500/10 text-teal-700 dark:text-teal-400',
+    plot: 'bg-violet-500/10 text-violet-700 dark:text-violet-400',
+    style: 'bg-sky-500/10 text-sky-700 dark:text-sky-400',
+    editorial: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
+  };
+
+  const severityColors: Record<string, string> = {
+    critical: 'bg-red-500/15 text-red-600 border-red-500/20',
+    warning: 'bg-amber-500/15 text-amber-600 border-amber-500/20',
+    info: 'bg-sky-500/15 text-sky-600 border-sky-500/20',
+  };
+
+  const severityLabels: Record<string, string> = {
+    critical: 'Критичное',
+    warning: 'Предупреждение',
+    info: 'Информация',
+  };
+
+  const contradictionStatusColors: Record<string, string> = {
+    open: 'bg-red-500/10 text-red-600',
+    acknowledged: 'bg-amber-500/10 text-amber-600',
+    resolved: 'bg-emerald-500/10 text-emerald-600',
+    ignored: 'bg-muted text-muted-foreground',
+  };
+
+  const contradictionStatusLabels: Record<string, string> = {
+    open: 'Открыто',
+    acknowledged: 'Признано',
+    resolved: 'Решено',
+    ignored: 'Игнор',
+  };
+
+  const sceneFunctionLabels: Record<string, string> = {
+    exposition: 'Экспозиция',
+    rising_action: 'Нарастание',
+    climax: 'Кульминация',
+    falling_action: 'Спад',
+    resolution: 'Развязка',
+    transition: 'Переход',
+    revelation: 'Открытие',
+    conflict_intro: 'Введение конфликта',
+    character_dev: 'Развитие персонажа',
+    foreshadowing: 'Предзнаменование',
   };
 
   if (!sidebarOpen) {
@@ -521,6 +629,198 @@ export function Sidebar({ projectId, onAddEntity, onEditEntity }: SidebarProps) 
                     </div>
                   </div>
                 ))
+              )}
+            </div>
+          ) : sidebarView === 'scenes' ? (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  Сцены ({scenes.length})
+                </span>
+              </div>
+              {scenes.length === 0 ? (
+                <p className="text-xs text-muted-foreground text-center py-4">
+                  Сцены появятся после AI-анализа текста
+                </p>
+              ) : (
+                scenes.map((scene) => {
+                  const sceneChapterId = (scene as Scene & { chapter?: { id: string; title: string; order: number } }).chapter?.id || scene.chapterId;
+                  const chapterTitle = (scene as Scene & { chapter?: { id: string; title: string; order: number } }).chapter?.title;
+                  const isCurrentChapter = currentChapterId === sceneChapterId;
+
+                  return (
+                    <div
+                      key={scene.id}
+                      className={cn(
+                        'p-3 rounded-lg border transition-colors cursor-default',
+                        isCurrentChapter
+                          ? 'border-sky-500/30 bg-sky-500/5'
+                          : 'border-border hover:border-sky-500/20'
+                      )}
+                    >
+                      <div className="flex items-start gap-2">
+                        <Clapperboard className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium line-clamp-1">{scene.title || 'Без названия'}</p>
+                          {scene.summary && (
+                            <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
+                              {scene.summary}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap gap-1 mt-1.5">
+                            {scene.participants && (
+                              <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-emerald-500/10 text-emerald-600">
+                                {scene.participants}
+                              </Badge>
+                            )}
+                            {scene.location && (
+                              <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-teal-500/10 text-teal-600">
+                                {scene.location}
+                              </Badge>
+                            )}
+                            {scene.conflict && (
+                              <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-red-500/10 text-red-600">
+                                {scene.conflict}
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {scene.whatChanged && (
+                              <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-amber-500/10 text-amber-600">
+                                Изменение: {scene.whatChanged}
+                              </Badge>
+                            )}
+                            {scene.sceneFunction && (
+                              <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-violet-500/10 text-violet-600">
+                                {sceneFunctionLabels[scene.sceneFunction] || scene.sceneFunction}
+                              </Badge>
+                            )}
+                          </div>
+                          {chapterTitle && (
+                            <p className={cn(
+                              'text-[10px] mt-1.5',
+                              isCurrentChapter ? 'text-sky-600 font-medium' : 'text-muted-foreground'
+                            )}>
+                              Глава: {chapterTitle}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : sidebarView === 'contradictions' ? (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  Противоречия ({contradictions.length})
+                </span>
+              </div>
+              {/* Find Contradictions Button */}
+              <Button
+                onClick={handleFindContradictions}
+                disabled={findingContradictions}
+                className="w-full bg-amber-500 hover:bg-amber-600 text-white gap-2 mb-2"
+                size="sm"
+              >
+                {findingContradictions ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Search className="w-3.5 h-3.5" />
+                )}
+                {findingContradictions ? 'Ищем противоречия...' : 'Найти противоречия'}
+              </Button>
+              {contradictions.length === 0 ? (
+                <div className="text-center py-6">
+                  <AlertTriangle className="w-8 h-8 text-muted-foreground/30 mx-auto mb-2" />
+                  <p className="text-xs text-muted-foreground">
+                    Противоречий не найдено
+                  </p>
+                  <p className="text-[10px] text-muted-foreground mt-1">
+                    Нажмите кнопку выше, чтобы AI проанализировал текст
+                  </p>
+                </div>
+              ) : (
+                contradictions.map((contra) => {
+                  const chapterIdList = contra.chapterIds
+                    ? contra.chapterIds.split(',').map(s => s.trim()).filter(Boolean)
+                    : [];
+                  const isCurrentChapter = currentChapterId && chapterIdList.includes(currentChapterId);
+                  const matchingChapters = chapters.filter(ch => chapterIdList.includes(ch.id));
+
+                  return (
+                    <div
+                      key={contra.id}
+                      className={cn(
+                        'group p-3 rounded-lg border transition-colors',
+                        isCurrentChapter
+                          ? 'border-orange-500/40 bg-orange-500/5'
+                          : 'border-border hover:border-orange-500/25'
+                      )}
+                    >
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className={cn(
+                          'w-4 h-4 shrink-0 mt-0.5',
+                          contra.severity === 'critical' ? 'text-red-500' :
+                          contra.severity === 'warning' ? 'text-amber-500' : 'text-sky-500'
+                        )} />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm line-clamp-3">{contra.description}</p>
+                          <div className="flex flex-wrap gap-1 mt-1.5">
+                            <Badge
+                              variant="outline"
+                              className={`text-[10px] px-1.5 py-0 ${contradictionTypeColors[contra.type] || ''}`}
+                            >
+                              {contradictionTypeLabels[contra.type] || contra.type}
+                            </Badge>
+                            <Badge
+                              variant="outline"
+                              className={`text-[10px] px-1.5 py-0 ${severityColors[contra.severity] || ''}`}
+                            >
+                              {severityLabels[contra.severity] || contra.severity}
+                            </Badge>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                            <Badge
+                              variant="outline"
+                              className={cn(
+                                'text-[10px] px-1.5 py-0 cursor-pointer hover:opacity-80 transition-opacity',
+                                contradictionStatusColors[contra.status] || ''
+                              )}
+                              onClick={() => handleContradictionStatus(contra.id, contra.status)}
+                            >
+                              {contradictionStatusLabels[contra.status] || contra.status}
+                            </Badge>
+                            {matchingChapters.length > 0 && matchingChapters.map(ch => (
+                              <Badge
+                                key={ch.id}
+                                variant="outline"
+                                className={cn(
+                                  'text-[10px] px-1.5 py-0',
+                                  currentChapterId === ch.id
+                                    ? 'bg-amber-500/15 text-amber-600 border-amber-500/30'
+                                    : 'bg-muted/50 text-muted-foreground'
+                                )}
+                              >
+                                {ch.title}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-5 w-5 opacity-0 group-hover:opacity-100 shrink-0"
+                          onClick={(e) => handleDeleteContradiction(contra.id, e)}
+                        >
+                          <Trash2 className="w-3 h-3 text-muted-foreground hover:text-destructive" />
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })
               )}
             </div>
           ) : null}
